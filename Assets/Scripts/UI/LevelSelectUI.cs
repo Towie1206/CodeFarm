@@ -1,4 +1,4 @@
-﻿// ═══════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════
 // LevelSelectUI.cs  –  Màn hình chọn level
 // v3 – FIX: bỏ GridLayoutGroup+ContentSizeFitter (gây content height=0
 //      khi build UI hoàn toàn bằng code) → tự tính vị trí từng card
@@ -47,7 +47,7 @@ public class LevelSelectUI : MonoBehaviour
     // ─────────────────────────────────────────────────────────────
     private void Start()
     {
-        var rt = GetComponent<RectTransform>() ?? gameObject.AddComponent<RectTransform>();
+        RectTransform rt = GetComponent<RectTransform>() ?? gameObject.AddComponent<RectTransform>();
         rt.anchorMin = Vector2.zero;
         rt.anchorMax = Vector2.one;
         rt.offsetMin = rt.offsetMax = Vector2.zero;
@@ -64,22 +64,29 @@ public class LevelSelectUI : MonoBehaviour
 
     private void BuildHeader()
     {
-        var h = UIRect("Header", transform);
+        GameObject h = UIRect("Header", transform);
         SetRT(h, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 1),
             Vector2.zero, new Vector2(0, HEADER_H));
 
         h.AddComponent<Image>().color = new Color(0.08f, 0.09f, 0.13f);
 
-        var title = AddTMP(h.transform, "CodeFarm", 26,
-            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -22), new Vector2(400, 34));
+        TMP_Text title = AddTMP(h.transform, "CodeFarm", 26,
+            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -18), new Vector2(400, 30));
         title.color = new Color(0.95f, 0.88f, 0.30f);
         title.fontStyle = FontStyles.Bold;
         title.alignment = TextAlignmentOptions.Center;
 
-        var sub = AddTMP(h.transform, "Chọn Level để bắt đầu học", 13,
-            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -50), new Vector2(400, 18));
+        TMP_Text sub = AddTMP(h.transform, "Lộ trình học lập trình bằng tự động hóa", 13,
+            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -43), new Vector2(440, 18));
         sub.color = new Color(0.55f, 0.60f, 0.70f);
         sub.alignment = TextAlignmentOptions.Center;
+
+        int completed = Mathf.Clamp(PlayerPrefs.GetInt("HighestLevel", 0), 0, LevelData.All.Count);
+        TMP_Text progress = AddTMP(h.transform,
+            $"TIẾN TRÌNH HỌC: {completed}/{LevelData.All.Count} BÀI", 10,
+            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -61), new Vector2(360, 14));
+        progress.color = new Color(0.40f, 0.78f, 0.65f);
+        progress.alignment = TextAlignmentOptions.Center;
 
         // Nút Sandbox - luôn mở, không phụ thuộc tiến trình level,
         // đặt ở header (không lẫn vào grid các level có thứ tự/khóa)
@@ -88,28 +95,48 @@ public class LevelSelectUI : MonoBehaviour
 
     private void BuildSandboxButton(Transform parent)
     {
-        var go = UIRect("SandboxBtn", parent);
+        // Sandbox giờ là phần thưởng sau khi xong toàn bộ curriculum, không
+        // còn luôn mở như trước - xem LevelData.IsCurriculumComplete().
+        int highest = PlayerPrefs.GetInt("HighestLevel", 0);
+        bool unlocked = LevelData.IsCurriculumComplete(highest);
+        bool editorShortcut = false;
+#if UNITY_EDITOR
+        // Fast testing/recording route: in the Unity Editor the existing
+        // Sandbox header button bypasses curriculum gating. Player builds keep
+        // the normal progression lock.
+        editorShortcut = true;
+        unlocked = true;
+#endif
+
+        GameObject go = UIRect("SandboxBtn", parent);
         SetRT(go, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1),
             new Vector2(-16, -16), new Vector2(150, 40));
 
-        var img = go.AddComponent<Image>();
-        Color c = new Color(0.55f, 0.30f, 0.65f);   // tím - phân biệt hẳn với các level
+        Image img = go.AddComponent<Image>();
+        Color c = unlocked
+            ? new Color(0.55f, 0.30f, 0.65f)   // tím - phân biệt hẳn với các level
+            : new Color(0.20f, 0.20f, 0.24f);  // xám - locked, cùng tông với level card khoá
         img.color = c;
 
-        var btn = go.AddComponent<Button>();
+        Button btn = go.AddComponent<Button>();
         btn.targetGraphic = img;
-        var bc = btn.colors;
+        ColorBlock bc = btn.colors;
         bc.normalColor = c;
         bc.highlightedColor = c * 1.25f;
         bc.pressedColor = c * 0.75f;
+        bc.disabledColor = c;
         bc.fadeDuration = 0.1f;
         btn.colors = bc;
-        btn.onClick.AddListener(() => SceneLoader.Load("Sandbox"));
+        btn.interactable = unlocked;
+        if (unlocked)
+            btn.onClick.AddListener(() => SceneLoader.Load("Sandbox"));
 
-        var txt = AddTMPInLayout(go.transform, "🎨 Sandbox", 14);
+        TMP_Text txt = AddTMPInLayout(go.transform,
+            editorShortcut ? "EDITOR SANDBOX" :
+            (unlocked ? "🎨 Sandbox" : "🔒 Sandbox"), editorShortcut ? 12 : 14);
         Stretch(txt.gameObject);
         txt.alignment = TextAlignmentOptions.Center;
-        txt.color = Color.white;
+        txt.color = unlocked ? Color.white : new Color(0.45f, 0.45f, 0.52f);
         txt.fontStyle = FontStyles.Bold;
     }
 
@@ -120,8 +147,8 @@ public class LevelSelectUI : MonoBehaviour
 
     private void BuildScrollGrid()
     {
-        var scrollGO = UIRect("ScrollView", transform);
-        var scrollRT = scrollGO.GetComponent<RectTransform>();
+        GameObject scrollGO = UIRect("ScrollView", transform);
+        RectTransform scrollRT = scrollGO.GetComponent<RectTransform>();
         scrollRT.anchorMin = Vector2.zero;
         scrollRT.anchorMax = Vector2.one;
         // offsetMin/Max chính xác hơn sizeDelta cho stretch anchor:
@@ -129,7 +156,7 @@ public class LevelSelectUI : MonoBehaviour
         scrollRT.offsetMin = new Vector2(0, FOOTER_H);
         scrollRT.offsetMax = new Vector2(0, -HEADER_H);
 
-        var scroll = scrollGO.AddComponent<ScrollRect>();
+        ScrollRect scroll = scrollGO.AddComponent<ScrollRect>();
         scroll.horizontal = false;
         scroll.vertical = true;
         scroll.scrollSensitivity = 45f;
@@ -137,19 +164,19 @@ public class LevelSelectUI : MonoBehaviour
         scroll.inertia = true;
         scroll.decelerationRate = 0.13f;
 
-        var vp = UIRect("Viewport", scrollGO.transform);
+        GameObject vp = UIRect("Viewport", scrollGO.transform);
         SetRT(vp, Vector2.zero, Vector2.one, new Vector2(0, 1), Vector2.zero, Vector2.zero);
         // QUAN TRỌNG: Unity's Mask component có bug nổi tiếng - nếu Image dùng để
         // mask có alpha = 0 (Color.clear), Unity KHÔNG tạo được stencil clip nào cả,
         // khiến MỌI THỨ bên trong mask biến mất hoàn toàn (dù chúng render đúng vị trí).
         // Fix: dùng alpha = 1 (opaque), rồi ẩn nó đi bằng showMaskGraphic = false.
-        var vpImg = vp.AddComponent<Image>();
+        Image vpImg = vp.AddComponent<Image>();
         vpImg.color = Color.white;   // alpha PHẢI > 0
         vp.AddComponent<Mask>().showMaskGraphic = false;   // ẩn visual, giữ nguyên chức năng clip
         scroll.viewport = vp.GetComponent<RectTransform>();
 
-        var content = UIRect("Content", vp.transform);
-        var crt = content.GetComponent<RectTransform>();
+        GameObject content = UIRect("Content", vp.transform);
+        RectTransform crt = content.GetComponent<RectTransform>();
         crt.anchorMin = new Vector2(0.5f, 1f);
         crt.anchorMax = new Vector2(0.5f, 1f);
         crt.pivot = new Vector2(0.5f, 1f);
@@ -171,10 +198,12 @@ public class LevelSelectUI : MonoBehaviour
 
         for (int i = 0; i < count; i++)
         {
-            var lvl = LevelData.All[i];
-            CardState state = lvl.id < highest ? CardState.Completed
-                            : lvl.id == highest ? CardState.Current
-                            : CardState.Locked;
+            LevelDef lvl = LevelData.All[i];
+
+            CardState state;
+            if (lvl.id < highest) state = CardState.Completed;
+            else if (lvl.id == highest) state = CardState.Current;
+            else state = CardState.Locked;
 
             int row = i / COLS;
             int col = i % COLS;
@@ -193,8 +222,8 @@ public class LevelSelectUI : MonoBehaviour
 
     private void BuildCard(Transform parent, LevelDef lvl, CardState state, Vector2 centerPos)
     {
-        var card = UIRect("Card_" + lvl.id, parent);
-        var crt = card.GetComponent<RectTransform>();
+        GameObject card = UIRect("Card_" + lvl.id, parent);
+        RectTransform crt = card.GetComponent<RectTransform>();
         crt.anchorMin = new Vector2(0, 1);
         crt.anchorMax = new Vector2(0, 1);
         crt.pivot = new Vector2(0.5f, 0.5f);
@@ -205,23 +234,23 @@ public class LevelSelectUI : MonoBehaviour
             ? new Color(0.10f, 0.10f, 0.14f)
             : new Color(0.13f, 0.14f, 0.20f);
 
-        var cardImg = card.AddComponent<Image>();
+        Image cardImg = card.AddComponent<Image>();
         cardImg.color = bgColor;
 
         if (state != CardState.Locked
             && ConceptColors.TryGetValue(lvl.conceptTag, out Color accent))
         {
-            var bar = UIRect("Accent", card.transform);
+            GameObject bar = UIRect("Accent", card.transform);
             SetRT(bar, new Vector2(0, 0), new Vector2(0, 1), new Vector2(0, 0.5f),
                 Vector2.zero, new Vector2(4, 0));
             bar.AddComponent<Image>().color = accent;
         }
 
-        var inner = UIRect("Inner", card.transform);
+        GameObject inner = UIRect("Inner", card.transform);
         SetRT(inner, Vector2.zero, Vector2.one, new Vector2(0, 0.5f),
             new Vector2(6, 0), new Vector2(-12, 0));
 
-        var vg = inner.AddComponent<VerticalLayoutGroup>();
+        VerticalLayoutGroup vg = inner.AddComponent<VerticalLayoutGroup>();
         vg.padding = new RectOffset(6, 4, 10, 8);
         vg.spacing = 4;
         vg.childControlHeight = false;
@@ -236,10 +265,10 @@ public class LevelSelectUI : MonoBehaviour
 
         if (state != CardState.Locked)
         {
-            var btn = card.AddComponent<Button>();
+            Button btn = card.AddComponent<Button>();
             btn.targetGraphic = cardImg;
 
-            var bc = btn.colors;
+            ColorBlock bc = btn.colors;
             bc.normalColor = bgColor;
             bc.highlightedColor = bgColor * 1.18f;
             bc.pressedColor = bgColor * 0.88f;
@@ -258,12 +287,12 @@ public class LevelSelectUI : MonoBehaviour
 
     private void BuildLockedContent(Transform parent)
     {
-        var icon = AddTMPInLayout(parent, "🔒", 22);
+        TMP_Text icon = AddTMPInLayout(parent, "🔒", 22);
         icon.alignment = TextAlignmentOptions.Center;
         icon.color = new Color(0.32f, 0.32f, 0.40f);
         LE(icon.gameObject, height: 34);
 
-        var msg = AddTMPInLayout(parent, "Hoàn thành level trước\nđể mở khóa", 10);
+        TMP_Text msg = AddTMPInLayout(parent, "Hoàn thành level trước\nđể mở khóa", 10);
         msg.color = new Color(0.35f, 0.35f, 0.43f);
         msg.alignment = TextAlignmentOptions.Center;
         LE(msg.gameObject, height: 34);
@@ -271,17 +300,19 @@ public class LevelSelectUI : MonoBehaviour
 
     private void BuildUnlockedContent(Transform parent, LevelDef lvl, CardState state)
     {
-        var badgeRow = UIRect("BadgeRow", parent);
+        GameObject badgeRow = UIRect("BadgeRow", parent);
         LE(badgeRow, height: 17);
 
-        var hg = badgeRow.AddComponent<HorizontalLayoutGroup>();
+        HorizontalLayoutGroup hg = badgeRow.AddComponent<HorizontalLayoutGroup>();
         hg.childControlHeight = true;
         hg.childControlWidth = false;
         hg.childForceExpandHeight = true;
 
-        Color tagColor = ConceptColors.TryGetValue(lvl.conceptTag, out Color tc) ? tc : Color.gray;
+        Color tagColor;
+        if (!ConceptColors.TryGetValue(lvl.conceptTag, out tagColor))
+            tagColor = Color.gray;
 
-        var badge = AddTMPInLayout(badgeRow.transform, lvl.conceptTag, 9);
+        TMP_Text badge = AddTMPInLayout(badgeRow.transform, lvl.conceptTag, 9);
         badge.color = tagColor;
         LE(badge.gameObject, width: 110);
 
@@ -290,47 +321,47 @@ public class LevelSelectUI : MonoBehaviour
             ? new Color(0.30f, 0.80f, 0.30f)
             : new Color(0.95f, 0.85f, 0.20f);
 
-        var status = AddTMPInLayout(badgeRow.transform, statusLabel, 9);
+        TMP_Text status = AddTMPInLayout(badgeRow.transform, statusLabel, 9);
         status.color = statusColor;
         status.alignment = TextAlignmentOptions.Right;
         status.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1;
 
-        var titleTxt = AddTMPInLayout(parent, $"Lv {lvl.id}  {lvl.title}", 15);
+        TMP_Text titleTxt = AddTMPInLayout(parent, $"Bài {lvl.id + 1}  {lvl.title}", 15);
         titleTxt.color = Color.white;
         titleTxt.fontStyle = FontStyles.Bold;
         LE(titleTxt.gameObject, height: 22);
 
-        var subTxt = AddTMPInLayout(parent, lvl.subtitle, 11);
+        TMP_Text subTxt = AddTMPInLayout(parent, lvl.subtitle, 11);
         subTxt.color = new Color(0.52f, 0.58f, 0.72f);
         LE(subTxt.gameObject, height: 15);
 
         if (lvl.objectives != null && lvl.objectives.Count > 0)
         {
-            var objTxt = AddTMPInLayout(parent, "◆ " + lvl.objectives[0].description, 10);
+            TMP_Text objTxt = AddTMPInLayout(parent, "◆ " + lvl.objectives[0].description, 10);
             objTxt.color = new Color(0.45f, 0.70f, 0.45f);
             LE(objTxt.gameObject, height: 14);
         }
 
         if (lvl.timeLimit > 0)
         {
-            var timeTxt = AddTMPInLayout(parent, $"⏱ {lvl.timeLimit}s giới hạn", 10);
+            TMP_Text timeTxt = AddTMPInLayout(parent, $"⏱ {lvl.timeLimit}s giới hạn", 10);
             timeTxt.color = new Color(0.90f, 0.60f, 0.20f);
             LE(timeTxt.gameObject, height: 14);
         }
 
-        var btnGO = UIRect("PlayBtn", parent);
+        GameObject btnGO = UIRect("PlayBtn", parent);
         LE(btnGO, height: 30);
 
         Color btnColor = state == CardState.Completed
             ? new Color(0.22f, 0.35f, 0.58f)
             : new Color(0.18f, 0.52f, 0.18f);
 
-        var btnImg = btnGO.AddComponent<Image>();
+        Image btnImg = btnGO.AddComponent<Image>();
         btnImg.color = btnColor;
-        var btn = btnGO.AddComponent<Button>();
+        Button btn = btnGO.AddComponent<Button>();
         btn.targetGraphic = btnImg;
 
-        var bc = btn.colors;
+        ColorBlock bc = btn.colors;
         bc.normalColor = btnColor;
         bc.highlightedColor = btnColor * 1.30f;
         bc.pressedColor = btnColor * 0.75f;
@@ -338,7 +369,7 @@ public class LevelSelectUI : MonoBehaviour
         btn.colors = bc;
 
         string label = state == CardState.Completed ? "Chơi lại" : "Chơi →";
-        var btnTxt = AddTMPInLayout(btnGO.transform, label, 12);
+        TMP_Text btnTxt = AddTMPInLayout(btnGO.transform, label, 12);
         Stretch(btnTxt.gameObject);
         btnTxt.alignment = TextAlignmentOptions.Center;
         btnTxt.color = Color.white;
@@ -352,13 +383,13 @@ public class LevelSelectUI : MonoBehaviour
 
     private void BuildFooter()
     {
-        var footer = UIRect("Footer", transform);
+        GameObject footer = UIRect("Footer", transform);
         SetRT(footer, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0.5f, 0),
             Vector2.zero, new Vector2(0, FOOTER_H));
 
         footer.AddComponent<Image>().color = new Color(0.08f, 0.09f, 0.13f);
 
-        var hg = footer.AddComponent<HorizontalLayoutGroup>();
+        HorizontalLayoutGroup hg = footer.AddComponent<HorizontalLayoutGroup>();
         hg.padding = new RectOffset(20, 20, 12, 12);
         hg.spacing = 12;
         hg.childAlignment = TextAnchor.MiddleLeft;
@@ -403,7 +434,7 @@ public class LevelSelectUI : MonoBehaviour
 
     private static GameObject UIRect(string name, Transform parent)
     {
-        var go = new GameObject(name, typeof(RectTransform));
+        GameObject go = new GameObject(name, typeof(RectTransform));
         go.transform.SetParent(parent, false);
         return go;
     }
@@ -411,7 +442,7 @@ public class LevelSelectUI : MonoBehaviour
     private static void SetRT(GameObject go,
         Vector2 ancMin, Vector2 ancMax, Vector2 pivot, Vector2 pos, Vector2 size)
     {
-        var rt = go.GetComponent<RectTransform>();
+        RectTransform rt = go.GetComponent<RectTransform>();
         rt.anchorMin = ancMin;
         rt.anchorMax = ancMax;
         rt.pivot = pivot;
@@ -422,9 +453,9 @@ public class LevelSelectUI : MonoBehaviour
     /// <summary>Text dùng trong VerticalLayoutGroup (auto width/height).</summary>
     private static TMP_Text AddTMPInLayout(Transform parent, string text, int size)
     {
-        var go = new GameObject("T", typeof(RectTransform));
+        GameObject go = new GameObject("T", typeof(RectTransform));
         go.transform.SetParent(parent, false);
-        var t = go.AddComponent<TextMeshProUGUI>();
+        TextMeshProUGUI t = go.AddComponent<TextMeshProUGUI>();
         t.text = text;
         t.fontSize = size;
         t.alignment = TextAlignmentOptions.MidlineLeft;
@@ -436,10 +467,10 @@ public class LevelSelectUI : MonoBehaviour
     private static TMP_Text AddTMP(Transform parent, string text, int size,
         Vector2 ancMin, Vector2 ancMax, Vector2 pos, Vector2 sizeDelta)
     {
-        var go = new GameObject("T", typeof(RectTransform));
+        GameObject go = new GameObject("T", typeof(RectTransform));
         go.transform.SetParent(parent, false);
         SetRT(go, ancMin, ancMax, new Vector2(0.5f, 0.5f), pos, sizeDelta);
-        var t = go.AddComponent<TextMeshProUGUI>();
+        TextMeshProUGUI t = go.AddComponent<TextMeshProUGUI>();
         t.text = text;
         t.fontSize = size;
         t.alignment = TextAlignmentOptions.MidlineLeft;
@@ -449,14 +480,14 @@ public class LevelSelectUI : MonoBehaviour
 
     private static void LE(GameObject go, float width = -1, float height = -1)
     {
-        var le = go.AddComponent<LayoutElement>();
+        LayoutElement le = go.AddComponent<LayoutElement>();
         if (width >= 0) { le.preferredWidth = width; le.minWidth = width; }
         if (height >= 0) { le.preferredHeight = height; le.minHeight = height; }
     }
 
     private static void Stretch(GameObject go)
     {
-        var rt = go.GetComponent<RectTransform>();
+        RectTransform rt = go.GetComponent<RectTransform>();
         rt.anchorMin = Vector2.zero;
         rt.anchorMax = Vector2.one;
         rt.offsetMin = rt.offsetMax = rt.anchoredPosition = Vector2.zero;
@@ -465,22 +496,22 @@ public class LevelSelectUI : MonoBehaviour
     private static void MakeBtn(Transform parent, string label, Color color,
         UnityEngine.Events.UnityAction onClick, float width)
     {
-        var go = UIRect("Btn", parent);
+        GameObject go = UIRect("Btn", parent);
         LE(go, width: width);
-        var img = go.AddComponent<Image>();
+        Image img = go.AddComponent<Image>();
         img.color = color;
-        var btn = go.AddComponent<Button>();
+        Button btn = go.AddComponent<Button>();
         btn.targetGraphic = img;
         btn.onClick.AddListener(onClick);
 
-        var bc = btn.colors;
+        ColorBlock bc = btn.colors;
         bc.normalColor = color;
         bc.highlightedColor = color * 1.25f;
         bc.pressedColor = color * 0.75f;
         bc.fadeDuration = 0.1f;
         btn.colors = bc;
 
-        var txt = AddTMPInLayout(go.transform, label, 13);
+        TMP_Text txt = AddTMPInLayout(go.transform, label, 13);
         Stretch(txt.gameObject);
         txt.alignment = TextAlignmentOptions.Center;
         txt.color = Color.white;

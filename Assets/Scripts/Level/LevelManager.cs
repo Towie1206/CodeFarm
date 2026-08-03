@@ -42,6 +42,8 @@ public class LevelManager : MonoBehaviour
     private bool _timeUpFired = false;
 
     private Action<ItemType, float> _invDelegate;
+    private UnlockSystem _unlockSystem;
+    private Action<UnlockType, int> _unlockDelegate;
 
     // ─────────────────────────────────────────────────────────────
     private void Awake()
@@ -107,6 +109,21 @@ public class LevelManager : MonoBehaviour
             }
         }
 
+        // Research goals must also reflect a previously saved farm the moment
+        // a level opens; a player should never have to rebuy an unlock just to
+        // make an already-earned lesson objective visible as complete.
+        if (_unlockSystem != null)
+        {
+            foreach (var obj in def.objectives)
+            {
+                if (obj.type == ObjectiveType.ResearchUnlock)
+                {
+                    obj.current = _unlockSystem.NumUnlocked(obj.targetUnlock);
+                    CheckObjective(obj);
+                }
+            }
+        }
+
         if (def.timeLimit > 0)
         {
             TimeRemaining = def.timeLimit;
@@ -143,6 +160,12 @@ public class LevelManager : MonoBehaviour
             scriptingEngine.OnFinished += OnScriptFinished;
             scriptingEngine.OnCodeRun += OnScriptCodeRun;
         }
+        _unlockSystem = GameManager.Instance != null ? GameManager.Instance.unlocks : null;
+        if (_unlockSystem != null)
+        {
+            _unlockDelegate = OnUnlockChanged;
+            _unlockSystem.OnUnlockChanged += _unlockDelegate;
+        }
     }
 
     private void UnsubscribeAll()
@@ -154,7 +177,11 @@ public class LevelManager : MonoBehaviour
             scriptingEngine.OnFinished -= OnScriptFinished;
             scriptingEngine.OnCodeRun -= OnScriptCodeRun;
         }
+        if (_unlockSystem != null && _unlockDelegate != null)
+            _unlockSystem.OnUnlockChanged -= _unlockDelegate;
         _invDelegate = null;
+        _unlockDelegate = null;
+        _unlockSystem = null;
     }
 
     #endregion
@@ -192,22 +219,182 @@ public class LevelManager : MonoBehaviour
         }
     }
 
-    /// <summary>Đếm số "def " trong code → tick ScriptLines objective.</summary>
+    /// <summary>
+    /// Cập nhật objective dựa trên AST của script đã parse thành công.
+    /// Không dùng tìm chuỗi để comment hoặc code lỗi không thể hoàn thành
+    /// một mục tiêu bài học.
+    /// </summary>
     private void OnScriptCodeRun(string code)
+    {
+        if (IsComplete || CurrentLevel == null) return;
+
+        int defCount = 0;
+        int assignmentCount = 0;
+        var functionCallCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        try
+        {
+            ProgramNode program = new ScriptParser().Parse(new ScriptLexer().Tokenize(code));
+            CountLearningStatements(program.Stmts, ref defCount, ref assignmentCount);
+            CountFunctionCalls(program, functionCallCounts);
+        }
+        catch (Exception exception)
+        {
+            Debug.LogWarning($"[LevelManager] Khong the phan tich script cho objective: {exception.Message}");
+            return;
+        }
+
+        foreach (var obj in CurrentLevel.objectives)
+        {
+            if (obj.completed) continue;
+            switch (obj.type)
+            {
+                case ObjectiveType.ScriptLines:
+                    obj.current = defCount;
+                    CheckObjective(obj);
+                    break;
+                case ObjectiveType.VariableAssignments:
+                    obj.current = assignmentCount;
+                    CheckObjective(obj);
+                    break;
+                case ObjectiveType.ScriptFunctionCalls:
+                    obj.current = !string.IsNullOrEmpty(obj.targetFunction) &&
+                        functionCallCounts.TryGetValue(obj.targetFunction, out int calls)
+                        ? calls : 0;
+                    CheckObjective(obj);
+                    break;
+            }
+        }
+    }
+
+    private void OnUnlockChanged(UnlockType unlock, int level)
     {
         if (IsComplete || CurrentLevel == null) return;
 
         foreach (var obj in CurrentLevel.objectives)
         {
-            if (obj.completed) continue;
-            if (obj.type != ObjectiveType.ScriptLines) continue;
+            if (obj.completed || obj.type != ObjectiveType.ResearchUnlock || obj.targetUnlock != unlock)
+                continue;
 
-            int defCount = 0;
-            foreach (var line in code.Split('\n'))
-                if (line.TrimStart().StartsWith("def ")) defCount++;
-
-            obj.current = defCount;
+            obj.current = level;
             CheckObjective(obj);
+        }
+    }
+
+    private static void CountLearningStatements(IEnumerable<ASTNode> statements,
+        ref int defCount, ref int assignmentCount)
+    {
+        foreach (ASTNode statement in statements)
+        {
+            switch (statement)
+            {
+            case AssignNode:
+            case AugAssignNode:
+                assignmentCount++;
+                break;
+            case FuncDefNode function:
+                defCount++;
+                CountLearningStatements(function.Body.Stmts, ref defCount, ref assignmentCount);
+                break;
+            case IfNode conditional:
+                foreach (var branch in conditional.Branches)
+                    CountLearningStatements(branch.Body.Stmts, ref defCount, ref assignmentCount);
+                if (conditional.ElseBody != null)
+                    CountLearningStatements(conditional.ElseBody.Stmts, ref defCount, ref assignmentCount);
+                break;
+            case WhileNode loop:
+                CountLearningStatements(loop.Body.Stmts, ref defCount, ref assignmentCount);
+                break;
+            case ForNode loop:
+                CountLearningStatements(loop.Body.Stmts, ref defCount, ref assignmentCount);
+                break;
+            }
+
+        }
+    }
+
+    /// <summary>
+    /// Counts API calls from the parsed source tree, including calls inside
+    /// conditions, arguments and assignments. This assesses a real use of an
+    /// API such as measure(), rather than accepting a word in a comment.
+    /// </summary>
+    private static void CountFunctionCalls(ASTNode node, Dictionary<string, int> counts)
+    {
+        if (node == null) return;
+
+        switch (node)
+        {
+            case ProgramNode program:
+                foreach (ASTNode statement in program.Stmts) CountFunctionCalls(statement, counts);
+                break;
+            case BlockNode block:
+                foreach (ASTNode statement in block.Stmts) CountFunctionCalls(statement, counts);
+                break;
+            case AssignNode assignment:
+                CountFunctionCalls(assignment.Value, counts);
+                break;
+            case AugAssignNode assignment:
+                CountFunctionCalls(assignment.Value, counts);
+                break;
+            case IndexAssignNode assignment:
+                CountFunctionCalls(assignment.Obj, counts);
+                CountFunctionCalls(assignment.Key, counts);
+                CountFunctionCalls(assignment.Value, counts);
+                break;
+            case IfNode conditional:
+                foreach (var branch in conditional.Branches)
+                {
+                    CountFunctionCalls(branch.Cond, counts);
+                    CountFunctionCalls(branch.Body, counts);
+                }
+                CountFunctionCalls(conditional.ElseBody, counts);
+                break;
+            case WhileNode loop:
+                CountFunctionCalls(loop.Cond, counts);
+                CountFunctionCalls(loop.Body, counts);
+                break;
+            case ForNode loop:
+                CountFunctionCalls(loop.Iterable, counts);
+                CountFunctionCalls(loop.Body, counts);
+                break;
+            case FuncDefNode function:
+                CountFunctionCalls(function.Body, counts);
+                break;
+            case ReturnNode returned:
+                CountFunctionCalls(returned.Value, counts);
+                break;
+            case ExprStmtNode expression:
+                CountFunctionCalls(expression.Expr, counts);
+                break;
+            case AttrNode attribute:
+                CountFunctionCalls(attribute.Obj, counts);
+                break;
+            case IndexNode index:
+                CountFunctionCalls(index.Obj, counts);
+                CountFunctionCalls(index.Key, counts);
+                break;
+            case ListNode list:
+                foreach (ASTNode item in list.Items) CountFunctionCalls(item, counts);
+                break;
+            case DictNode dictionary:
+                foreach (ASTNode key in dictionary.Keys) CountFunctionCalls(key, counts);
+                foreach (ASTNode value in dictionary.Values) CountFunctionCalls(value, counts);
+                break;
+            case BinOpNode operation:
+                CountFunctionCalls(operation.Left, counts);
+                CountFunctionCalls(operation.Right, counts);
+                break;
+            case UnaryOpNode operation:
+                CountFunctionCalls(operation.Operand, counts);
+                break;
+            case CallNode call:
+                if (call.Func is NameNode name && !string.IsNullOrEmpty(name.Name))
+                {
+                    counts.TryGetValue(name.Name, out int count);
+                    counts[name.Name] = count + 1;
+                }
+                CountFunctionCalls(call.Func, counts);
+                foreach (ASTNode argument in call.Args) CountFunctionCalls(argument, counts);
+                break;
         }
     }
 

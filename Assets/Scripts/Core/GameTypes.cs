@@ -9,7 +9,10 @@ public enum ItemType
 {
     Hay, Wood, Carrot, Pumpkin, Gold,
     Water, Fertilizer, Power, Cactus, Bone,
-    WeirdSubstance
+    WeirdSubstance,
+    // Append-only: Inventory save data stores enum ordinals. DroneCore is a
+    // terminal Cactus-sorting contract item used for the final Worker slot.
+    DroneCore
 }
 
 // ── Entities (plant types) ─────────────────────────────────────
@@ -19,7 +22,10 @@ public enum EntityType
     Grass, Bush, Tree,
     Carrot, Pumpkin, Sunflower,
     Cactus, Hedge, Treasure,
-    DeadPumpkin
+    DeadPumpkin,
+    // Append-only: saved tiles serialize enum ordinals. Apples are a
+    // Dinosaur Hat overlay, not a plant that occupies a GridTile.
+    Apple
 }
 
 // ── Ground ────────────────────────────────────────────────────
@@ -35,6 +41,14 @@ public enum Direction
     North, South, East, West
 }
 
+// ── Cosmetic/tool hats ──────────────────────────────────────────
+// Kept separate from EntityType: a hat belongs to a Drone, never a tile.
+public enum HatType
+{
+    None,
+    DinosaurHat
+}
+
 // ── Unlock/Research tree ──────────────────────────────────────
 public enum UnlockType
 {
@@ -47,7 +61,10 @@ public enum UnlockType
     Mazes, Cactus, Megafarm, Dinosaurs,
     Polyculture, Costs, Debug, Import,
     Utilities, Hats, AutoUnlock,
-    Leaderboard, Simulation, Timing
+    Leaderboard, Simulation, Timing,
+    // Append-only: save data stores enum ordinals. This adds one Sandbox-only
+    // research path without changing any legacy or campaign ordinal.
+    Drones
 }
 
 // ── Data containers ───────────────────────────────────────────

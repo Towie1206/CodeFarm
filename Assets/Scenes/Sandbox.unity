@@ -2218,7 +2218,8 @@ MonoBehaviour:
   drone: {fileID: 384385798}
   scriptingEngine: {fileID: 1432518520}
   saveSystem: {fileID: 528513357}
-  startWorldSize: 8
+  startWorldSize: 3
+  maxWorldSize: 20
 --- !u!4 &1444057987
 Transform:
   m_ObjectHideFlags: 0

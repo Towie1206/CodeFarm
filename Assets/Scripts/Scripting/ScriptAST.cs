@@ -22,6 +22,12 @@ public class AugAssignNode : ASTNode        // x += expr
     public string  Op;
     public ASTNode Value;
 }
+public class IndexAssignNode : ASTNode      // obj[key] = expr
+{
+    public ASTNode Obj;
+    public ASTNode Key;
+    public ASTNode Value;
+}
 public class IfNode : ASTNode
 {
     public List<(ASTNode Cond, BlockNode Body)> Branches = new();

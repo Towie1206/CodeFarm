@@ -13,7 +13,7 @@
 //   1. Tạo folder Assets/Resources/SFX (nếu chưa có)
 //   2. Copy file vào đó, đặt tên ĐÚNG theo bảng bên dưới:
 //        harvest.wav, plant.wav, move.wav, error.wav, click.wav,
-//        levelcomplete.wav, unlock.wav, timeup.wav
+//        levelcomplete.wav, unlock.wav, timeup.wav, edgewrap.wav
 //   3. Xong - code TỰ ĐỘNG ưu tiên dùng file thật thay vì tự tạo,
 //      không cần sửa code gì cả.
 //
@@ -53,7 +53,11 @@ public class SoundManager : MonoBehaviour
     {
         if (_instance != null && _instance != this) { Destroy(gameObject); return; }
         _instance = this;
-        DontDestroyOnLoad(gameObject);
+        // Edit-mode smoke tests initialize the manager explicitly. Unity only
+        // permits DontDestroyOnLoad while playing, so keep that persistence
+        // behavior for the game without making editor verification throw.
+        if (Application.isPlaying)
+            DontDestroyOnLoad(gameObject);
 
         // FIX: trước đây volume chỉ chỉnh được qua Inspector - nhưng
         // SoundManager tự bootstrap bằng code (không có GameObject nào đặt
@@ -79,13 +83,21 @@ public class SoundManager : MonoBehaviour
     }
 
     public void PlayHarvest() => Play("harvest", 440f, 0.08f);
-    public void PlayPlant() => Play("plant", 330f, 0.10f);
+    // FIX: thêm descend (330Hz -> ~198Hz) + kéo dài 0.10s -> 0.12s - tạo cảm
+    // giác "đặt xuống đất" (cao độ hạ dần) thay vì tiếng "bíp" xác nhận
+    // chung chung, đối lập với harvest (nhặt lên). Xem design/audio/sfx-spec.md.
+    public void PlayPlant() => Play("plant", 330f, 0.12f, descend: true);
     public void PlayMove() => Play("move", 220f, 0.04f, volumeScale: 0.5f);
     public void PlayClick() => Play("click", 600f, 0.04f);
     public void PlayError() => Play("error", 150f, 0.22f, harsh: true);
     public void PlayTimeUp() => Play("timeup", 180f, 0.35f, harsh: true, descend: true);
     public void PlayLevelComplete() => Play("levelcomplete", 523f, 0.35f, chime: true);
     public void PlayUnlock() => Play("unlock", 660f, 0.18f, chime: true);
+    /// <summary>Drone di chuyển vòng qua mép thế giới (wrap-around) - dùng
+    /// THAY CHO tiếng move thường ở khung hình đó (không phát cả 2), cao độ
+    /// tăng dần (220Hz -> ~264Hz) đối lập với plant (hạ dần) - "rời đi" thay
+    /// vì "đặt xuống". Xem design/audio/sfx-spec.md mục edgewrap.</summary>
+    public void PlayEdgeWrap() => Play("edgewrap", 220f, 0.10f, ascend: true, volumeScale: 0.5f);
 
     #endregion
 
@@ -93,13 +105,13 @@ public class SoundManager : MonoBehaviour
     #region Core playback + generation
 
     private void Play(string key, float freq, float duration,
-        bool harsh = false, bool chime = false, bool descend = false, float volumeScale = 1f)
+        bool harsh = false, bool chime = false, bool descend = false, bool ascend = false, float volumeScale = 1f)
     {
-        var clip = GetClip(key, freq, duration, harsh, chime, descend);
+        var clip = GetClip(key, freq, duration, harsh, chime, descend, ascend);
         if (clip != null) _source.PlayOneShot(clip, volume * volumeScale);
     }
 
-    private AudioClip GetClip(string key, float freq, float duration, bool harsh, bool chime, bool descend)
+    private AudioClip GetClip(string key, float freq, float duration, bool harsh, bool chime, bool descend, bool ascend = false)
     {
         if (_cache.TryGetValue(key, out var cached) && cached != null) return cached;
 
@@ -109,7 +121,7 @@ public class SoundManager : MonoBehaviour
             ? real
             : chime
                 ? GenerateChime(freq, duration)
-                : GenerateBeep(freq, duration, harsh, descend);
+                : GenerateBeep(freq, duration, harsh, descend, ascend);
 
         _cache[key] = clip;
         return clip;
@@ -117,7 +129,7 @@ public class SoundManager : MonoBehaviour
 
     // Tiếng "bíp" đơn giản - sóng sine (êm) hoặc sóng vuông (gắt, dùng cho lỗi)
     // với envelope giảm dần tự nhiên, tránh nghe như tiếng còi báo động chói tai
-    private static AudioClip GenerateBeep(float frequency, float duration, bool harsh, bool descend)
+    private static AudioClip GenerateBeep(float frequency, float duration, bool harsh, bool descend, bool ascend = false)
     {
         int sampleRate = 44100;
         int sampleCount = Mathf.CeilToInt(sampleRate * duration);
@@ -128,9 +140,12 @@ public class SoundManager : MonoBehaviour
             float progress = (float)i / sampleCount;
             float t = (float)i / sampleRate;
 
-            // descend: tần số giảm dần theo thời gian - tạo cảm giác "hụt hẫng"
-            // nhẹ nhàng cho tình huống hết giờ, không phải tiếng báo động gắt
-            float freqNow = descend ? frequency * (1f - progress * 0.4f) : frequency;
+            // descend: tần số giảm dần (VD: timeup, plant) - cảm giác "hụt
+            // hẫng"/"đặt xuống". ascend: tần số tăng dần (VD: edgewrap) -
+            // cảm giác "rời đi/phóng đi". Không dùng cùng lúc.
+            float freqNow = descend ? frequency * (1f - progress * 0.4f)
+                : ascend ? frequency * (1f + progress * 0.2f)
+                : frequency;
             float envelope = 1f - progress;   // fade out tự nhiên về cuối
 
             float wave = harsh

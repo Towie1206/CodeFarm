@@ -22,6 +22,12 @@ public class GridManager : MonoBehaviour
     private Dictionary<Vector2Int, GameObject> _plantVisuals
         = new Dictionary<Vector2Int, GameObject>();
 
+    // A non-maximum Sunflower harvest consumes the bonus for exactly the next
+    // Sunflower harvest. This is farm state, not Drone-local state, so every
+    // worker observes the same field discipline.
+    private bool _sunflowerBonusSuppressed;
+    public bool IsSunflowerBonusSuppressed => _sunflowerBonusSuppressed;
+
     // ── Bảng màu ──────────────────────────────────────────────
     // Grassland không có cây
     private static readonly Color C_GRASS_A = new Color(0.25f, 0.55f, 0.18f); // ô sáng
@@ -46,6 +52,7 @@ public class GridManager : MonoBehaviour
     public void Initialize(int size)
     {
         WorldSize = size;
+        _sunflowerBonusSuppressed = false;
         _tiles = new GridTile[size, size];
         for (int x = 0; x < size; x++)
             for (int y = 0; y < size; y++)
@@ -55,7 +62,7 @@ public class GridManager : MonoBehaviour
 
     public void Resize(int newSize)
     {
-        var nt = new GridTile[newSize, newSize];
+        GridTile[,] nt = new GridTile[newSize, newSize];
         for (int x = 0; x < newSize; x++)
             for (int y = 0; y < newSize; y++)
                 nt[x, y] = (x < WorldSize && y < WorldSize) ? _tiles[x, y] : new GridTile(x, y);
@@ -67,6 +74,7 @@ public class GridManager : MonoBehaviour
 
     public void Clear()
     {
+        _sunflowerBonusSuppressed = false;
         for (int x = 0; x < WorldSize; x++)
             for (int y = 0; y < WorldSize; y++)
                 _tiles[x, y] = new GridTile(x, y);
@@ -79,6 +87,17 @@ public class GridManager : MonoBehaviour
     public GridTile GetTile(Vector2Int p) => GetTile(p.x, p.y);
     public bool IsInBounds(int x, int y) => x >= 0 && x < WorldSize && y >= 0 && y < WorldSize;
 
+    /// <summary>
+    /// Normal farms wrap, so every direction is traversable. An active Maze
+    /// overlays walls between tiles and becomes the authoritative movement
+    /// rule for every Drone sharing this GridManager.
+    /// </summary>
+    public bool CanMove(Vector2Int from, Direction direction)
+    {
+        MazeManager maze = GameManager.Instance != null ? GameManager.Instance.mazeManager : null;
+        return maze == null || maze.CanMove(from, direction);
+    }
+
     // ── Actions ───────────────────────────────────────────────
 
     /// <summary>
@@ -87,7 +106,8 @@ public class GridManager : MonoBehaviour
     /// </summary>
     public void TillToSoil(int x, int y)
     {
-        var t = GetTile(x, y); if (t == null) return;
+        GridTile t = GetTile(x, y);
+        if (t == null) return;
         if (t.GroundType == GroundType.Grassland)
             t.GroundType = GroundType.Soil;
     }
@@ -95,18 +115,33 @@ public class GridManager : MonoBehaviour
     /// <summary>Toggle (giữ lại để tương thích nếu có code khác dùng).</summary>
     public void Till(int x, int y)
     {
-        var t = GetTile(x, y); if (t == null) return;
+        GridTile t = GetTile(x, y);
+        if (t == null) return;
         t.GroundType = t.GroundType == GroundType.Grassland ? GroundType.Soil : GroundType.Grassland;
     }
 
     public bool PlantAt(int x, int y, EntityType entity)
     {
-        var t = GetTile(x, y);
-        if (t == null || t.HasPlant) return false;
-        var plant = PlantFactory.Create(entity);
+        GridTile t = GetTile(x, y);
+        if (t == null) return false;
+
+        // A dead Pumpkin is deliberately replaceable by a new Pumpkin. This
+        // lets an automation repair one failed tile in a prospective mega
+        // farm instead of clearing all of its healthy neighbours.
+        PumpkinPlant deadPumpkin = t.Plant as PumpkinPlant;
+        bool replacesDeadPumpkin = entity == EntityType.Pumpkin &&
+            deadPumpkin != null && deadPumpkin.IsDead;
+        if (t.HasPlant && !replacesDeadPumpkin) return false;
+
+        PlantBase plant = PlantFactory.Create(entity);
         if (plant == null || !plant.CanGrowOn(t.GroundType)) return false;
+        if (replacesDeadPumpkin)
+            DestroyPlantVisual(x, y);
         t.Plant = plant;
         plant.SetPosition(x, y);
+        GenericPlant generic = plant as GenericPlant;
+        if (generic != null)
+            generic.ConfigureCompanion(WorldSize);
 
         SpawnPlantVisual(x, y, entity);
         return true;
@@ -114,20 +149,331 @@ public class GridManager : MonoBehaviour
 
     public List<ItemStack> HarvestAt(int x, int y)
     {
-        var t = GetTile(x, y);
+        GridTile t = GetTile(x, y);
         if (t == null || !t.HasPlant || !t.Plant.CanHarvest) return null;
-        var drops = t.Plant.Harvest();
+        PlantBase harvestedPlant = t.Plant;
+
+        // Cacti are the game's algorithmic crop. A correctly ordered
+        // connected region harvests as one group and pays by group size,
+        // rather than by the random size shown by measure().
+        if (t.EntityType == EntityType.Cactus)
+            return ConvertFertilizedYield(harvestedPlant,
+                HarvestCactusAt(new Vector2Int(x, y)));
+
+        if (t.EntityType == EntityType.Sunflower)
+            return ConvertFertilizedYield(harvestedPlant,
+                HarvestSunflowerAt(new Vector2Int(x, y)));
+
+        // A ready, living Pumpkin harvests the largest all-living square
+        // containing this tile. This turns farm layout and dead-tile repair
+        // into an algorithmic growth loop rather than a one-crop payout.
+        if (t.EntityType == EntityType.Pumpkin)
+            return ConvertFertilizedYield(harvestedPlant,
+                HarvestPumpkinAt(new Vector2Int(x, y)));
+
+        GenericPlant genericPlant = t.Plant as GenericPlant;
+        List<ItemStack> drops = t.Plant.Harvest();
+        if (genericPlant != null && HasPolycultureHit(genericPlant) && drops.Count > 0)
+            drops[0].amount *= GetPolycultureMultiplier();
         t.Plant = null;
 
         DestroyPlantVisual(x, y);
+        return ConvertFertilizedYield(harvestedPlant, drops);
+    }
+
+    /// <summary>
+    /// A fertilized plant keeps its normal harvest total but converts half of
+    /// the primary yield into WeirdSubstance. Secondary random drops are not
+    /// converted, preserving their independent probabilities.
+    /// </summary>
+    private static List<ItemStack> ConvertFertilizedYield(PlantBase plant, List<ItemStack> drops)
+    {
+        if (plant == null || !plant.IsFertilized || drops == null || drops.Count == 0)
+            return drops;
+
+        ItemStack primary = drops[0];
+        float weirdAmount = primary.amount * 0.5f;
+        if (weirdAmount <= 0f) return drops;
+
+        primary.amount -= weirdAmount;
+        for (int i = 0; i < drops.Count; i++)
+        {
+            if (drops[i].item == ItemType.WeirdSubstance)
+            {
+                drops[i].amount += weirdAmount;
+                return drops;
+            }
+        }
+
+        drops.Add(new ItemStack(ItemType.WeirdSubstance, weirdAmount));
         return drops;
+    }
+
+    /// <summary>
+    /// Returns the requested entity and target tile for the ordinary crop at a
+    /// position. Script access is gated by Drone/Interpreter, while the yield
+    /// effect itself is intentionally active before Polyculture Research.
+    /// </summary>
+    public List<object> GetCompanionAt(Vector2Int position)
+    {
+        GenericPlant plant = GetTile(position)?.Plant as GenericPlant;
+        if (plant == null || !plant.HasCompanionPreference) return null;
+        return new List<object>
+        {
+            plant.CompanionEntity,
+            (double)plant.CompanionPosition.x,
+            (double)plant.CompanionPosition.y
+        };
+    }
+
+    private bool HasPolycultureHit(GenericPlant plant)
+    {
+        GridTile companionTile = GetTile(plant.CompanionPosition);
+        return companionTile != null && companionTile.EntityType == plant.CompanionEntity;
+    }
+
+    /// <summary>
+    /// Lucky companion hits pay 5x before Research. Each unlocked tier doubles
+    /// that multiplier; level one therefore exposes the documented 10x yield.
+    /// </summary>
+    public float GetPolycultureMultiplier()
+    {
+        UnlockSystem unlocks = GameManager.Instance != null ? GameManager.Instance.unlocks : null;
+        int level = unlocks != null ? unlocks.NumUnlocked(UnlockType.Polyculture) : 0;
+        return 5f * Mathf.Pow(2f, level);
+    }
+
+    /// <summary>
+    /// Exchanges the plant objects in two orthogonally-adjacent tiles. Unlike
+    /// movement, crop adjacency never wraps around the farm edge: a sorting
+    /// script must deliberately handle its boundaries.
+    /// </summary>
+    public bool TrySwapPlants(Vector2Int source, Direction direction)
+    {
+        MazeManager maze = GameManager.Instance != null ? GameManager.Instance.mazeManager : null;
+        if (maze != null && maze.IsActive) return false;
+
+        Vector2Int target = source + DirectionOffset(direction);
+        GridTile sourceTile = GetTile(source);
+        GridTile targetTile = GetTile(target);
+        if (sourceTile == null || targetTile == null) return false;
+
+        PlantBase sourcePlant = sourceTile.Plant;
+        PlantBase targetPlant = targetTile.Plant;
+        sourceTile.Plant = targetPlant;
+        targetTile.Plant = sourcePlant;
+
+        if (sourcePlant != null) sourcePlant.SetPosition(target.x, target.y);
+        if (targetPlant != null) targetPlant.SetPosition(source.x, source.y);
+
+        DestroyPlantVisual(source.x, source.y);
+        DestroyPlantVisual(target.x, target.y);
+        if (sourceTile.Plant != null)
+            SpawnPlantVisual(source.x, source.y, sourceTile.Plant.EntityType);
+        if (targetTile.Plant != null)
+            SpawnPlantVisual(target.x, target.y, targetTile.Plant.EntityType);
+
+        OnGridChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>
+    /// Harvests one Cactus, plus every connected neighbour that is itself in
+    /// sorted order. A sorted cactus has no smaller North/East cactus and no
+    /// larger South/West cactus; incomplete Cacti prevent spread through
+    /// their tile. The combined yield is groupSize squared.
+    /// </summary>
+    private List<ItemStack> HarvestCactusAt(Vector2Int source)
+    {
+        var harvested = new HashSet<Vector2Int>();
+        if (IsCactusSortedAt(source))
+            CollectSortedCacti(source, harvested);
+        else
+            harvested.Add(source);
+
+        foreach (Vector2Int position in harvested)
+        {
+            GridTile tile = GetTile(position);
+            if (tile == null) continue;
+            tile.Plant = null;
+            DestroyPlantVisual(position.x, position.y);
+        }
+
+        int count = harvested.Count;
+        return new List<ItemStack>
+        {
+            new ItemStack(ItemType.Cactus, count * count * CactusPlant.YieldLevel)
+        };
+    }
+
+    /// <summary>
+    /// The Sunflower field rewards harvesting a living mature flower with the
+    /// largest Petal count when the farm holds at least ten Sunflowers. A
+    /// smaller harvest consumes the bonus for the following Sunflower action,
+    /// but never destroys the remaining field.
+    /// </summary>
+    private List<ItemStack> HarvestSunflowerAt(Vector2Int source)
+    {
+        SunflowerPlant harvested = GetTile(source)?.Plant as SunflowerPlant;
+        int sunflowerCount = 0;
+        int highestPetals = 0;
+        for (int x = 0; x < WorldSize; x++)
+        {
+            for (int y = 0; y < WorldSize; y++)
+            {
+                SunflowerPlant sunflower = GetTile(x, y)?.Plant as SunflowerPlant;
+                if (sunflower == null) continue;
+                sunflowerCount++;
+                highestPetals = Mathf.Max(highestPetals, sunflower.Petals);
+            }
+        }
+
+        bool isLargest = harvested != null && harvested.Petals == highestPetals;
+        bool getsBonus = sunflowerCount >= 10 && isLargest && !_sunflowerBonusSuppressed;
+
+        // Consume a pre-existing one-harvest lockout, then let a newly-wrong
+        // choice schedule the next lockout. Tied maxima are all valid picks.
+        _sunflowerBonusSuppressed = !isLargest;
+
+        GridTile tile = GetTile(source);
+        tile.Plant = null;
+        DestroyPlantVisual(source.x, source.y);
+        return new List<ItemStack>
+        {
+            new ItemStack(ItemType.Power, getsBonus ? 8 : 1)
+        };
+    }
+
+    /// <summary>Restores the one-step Sunflower bonus lockout from a save.</summary>
+    public void RestoreSunflowerBonusSuppressed(bool suppressed)
+        => _sunflowerBonusSuppressed = suppressed;
+
+    /// <summary>
+    /// Harvests the largest fully-grown, live Pumpkin square that contains
+    /// the source tile. Pumpkin scaling is cubic through 5x5, then quadratic
+    /// to keep very large farms valuable without runaway late-game output.
+    /// </summary>
+    private List<ItemStack> HarvestPumpkinAt(Vector2Int source)
+    {
+        List<Vector2Int> square = FindLargestPumpkinSquare(source);
+        int size = Mathf.RoundToInt(Mathf.Sqrt(square.Count));
+
+        foreach (Vector2Int position in square)
+        {
+            GridTile tile = GetTile(position);
+            if (tile == null) continue;
+            tile.Plant = null;
+            DestroyPlantVisual(position.x, position.y);
+        }
+
+        int yield = size <= 5 ? size * size * size : size * size * 6;
+        return new List<ItemStack>
+        {
+            new ItemStack(ItemType.Pumpkin, yield * PumpkinPlant.YieldLevel)
+        };
+    }
+
+    private List<Vector2Int> FindLargestPumpkinSquare(Vector2Int source)
+    {
+        for (int size = WorldSize; size >= 1; size--)
+        {
+            int firstX = Mathf.Max(0, source.x - size + 1);
+            int lastX = Mathf.Min(source.x, WorldSize - size);
+            int firstY = Mathf.Max(0, source.y - size + 1);
+            int lastY = Mathf.Min(source.y, WorldSize - size);
+
+            for (int originX = firstX; originX <= lastX; originX++)
+            {
+                for (int originY = firstY; originY <= lastY; originY++)
+                {
+                    var square = new List<Vector2Int>(size * size);
+                    bool complete = true;
+                    for (int x = originX; x < originX + size && complete; x++)
+                    {
+                        for (int y = originY; y < originY + size; y++)
+                        {
+                            if (!IsReadyPumpkinAt(x, y))
+                            {
+                                complete = false;
+                                break;
+                            }
+                            square.Add(new Vector2Int(x, y));
+                        }
+                    }
+                    if (complete) return square;
+                }
+            }
+        }
+
+        return new List<Vector2Int>();
+    }
+
+    private bool IsReadyPumpkinAt(int x, int y)
+    {
+        PumpkinPlant pumpkin = GetTile(x, y)?.Plant as PumpkinPlant;
+        return pumpkin != null && pumpkin.IsFullyGrown && !pumpkin.IsDead;
+    }
+
+    private void CollectSortedCacti(Vector2Int start, HashSet<Vector2Int> harvested)
+    {
+        var pending = new Queue<Vector2Int>();
+        pending.Enqueue(start);
+
+        while (pending.Count > 0)
+        {
+            Vector2Int current = pending.Dequeue();
+            if (!harvested.Add(current)) continue;
+
+            foreach (Direction direction in CardinalDirections)
+            {
+                Vector2Int neighbour = current + DirectionOffset(direction);
+                if (!IsCactusSortedAt(neighbour) || harvested.Contains(neighbour)) continue;
+                pending.Enqueue(neighbour);
+            }
+        }
+    }
+
+    private bool IsCactusSortedAt(Vector2Int position)
+    {
+        CactusPlant cactus = GetTile(position)?.Plant as CactusPlant;
+        if (cactus == null || !cactus.IsFullyGrown) return false;
+
+        foreach (Direction direction in CardinalDirections)
+        {
+            CactusPlant neighbour = GetTile(position + DirectionOffset(direction))?.Plant as CactusPlant;
+            if (neighbour == null) continue;
+            if (!neighbour.IsFullyGrown) return false;
+
+            bool mustBeLarger = direction == Direction.North || direction == Direction.East;
+            if (mustBeLarger && neighbour.Size < cactus.Size) return false;
+            if (!mustBeLarger && neighbour.Size > cactus.Size) return false;
+        }
+
+        return true;
+    }
+
+    private static readonly Direction[] CardinalDirections =
+    {
+        Direction.North, Direction.East, Direction.South, Direction.West
+    };
+
+    private static Vector2Int DirectionOffset(Direction direction)
+    {
+        switch (direction)
+        {
+            case Direction.North: return Vector2Int.up;
+            case Direction.South: return Vector2Int.down;
+            case Direction.East: return Vector2Int.right;
+            default: return Vector2Int.left;
+        }
     }
 
     // Tạo hình 3D cho cây (PlantVisualizer) làm con của tile tương ứng.
     private void SpawnPlantVisual(int x, int y, EntityType entity)
     {
-        var key = new Vector2Int(x, y);
-        if (_tileObjects.TryGetValue(key, out var tileGO) && tileGO != null)
+        Vector2Int key = new Vector2Int(x, y);
+        GameObject tileGO;
+        if (_tileObjects.TryGetValue(key, out tileGO) && tileGO != null)
             _plantVisuals[key] = PlantVisualizer.CreateVisual(entity, tileGO.transform);
     }
 
@@ -141,13 +487,14 @@ public class GridManager : MonoBehaviour
 
     private void DestroyPlantVisual(int x, int y)
     {
-        var key = new Vector2Int(x, y);
-        if (_plantVisuals.TryGetValue(key, out var visual) && visual != null)
+        Vector2Int key = new Vector2Int(x, y);
+        GameObject visual;
+        if (_plantVisuals.TryGetValue(key, out visual) && visual != null)
             Destroy(visual);
         _plantVisuals.Remove(key);
     }
 
-    public void WaterAt(int x, int y, float amount = 0.5f)
+    public void WaterAt(int x, int y, float amount = 0.25f)
         => GetTile(x, y)?.AddWater(amount);
 
     // ── Update loop ───────────────────────────────────────────
@@ -155,19 +502,26 @@ public class GridManager : MonoBehaviour
 
     private void Update()
     {
+        // A maze replaces the farm with static walls and a treasure. Do not
+        // let the normal spontaneous-grass loop repopulate cells underneath it.
+        if (GameManager.Instance != null && GameManager.Instance.mazeManager != null &&
+            GameManager.Instance.mazeManager.IsActive)
+            return;
+
         float dt = Time.deltaTime;
         for (int x = 0; x < WorldSize; x++)
             for (int y = 0; y < WorldSize; y++)
             {
-                var t = _tiles[x, y];
+                GridTile t = _tiles[x, y];
                 t.TickWater(dt);
                 if (t.HasPlant)
                 {
                     t.Plant.Grow(dt, t.WaterLevel);
 
                     // Cập nhật hình 3D theo trạng thái lớn/Petals/Size/IsDead
-                    var key = new Vector2Int(x, y);
-                    if (_plantVisuals.TryGetValue(key, out var visual))
+                    Vector2Int key = new Vector2Int(x, y);
+                    GameObject visual;
+                    if (_plantVisuals.TryGetValue(key, out visual))
                         PlantVisualizer.UpdateVisual(visual, t.Plant);
                 }
                 else if (t.GroundType == GroundType.Grassland
@@ -186,7 +540,7 @@ public class GridManager : MonoBehaviour
     // ── Visuals ───────────────────────────────────────────────
     private void RebuildVisuals()
     {
-        foreach (var go in _tileObjects.Values) if (go) Destroy(go);
+        foreach (GameObject go in _tileObjects.Values) if (go) Destroy(go);
         _tileObjects.Clear();
         // Visual cây (con của tile) đã bị Destroy cùng tile cha ở trên -
         // chỉ cần dọn dictionary để tránh giữ tham chiếu đã hủy.
@@ -198,8 +552,8 @@ public class GridManager : MonoBehaviour
 
     private void SpawnTile(int x, int y)
     {
-        var t = _tiles[x, y];
-        var pre = t.GroundType == GroundType.Soil ? soilTilePrefab : grassTilePrefab;
+        GridTile t = _tiles[x, y];
+        GameObject pre = t.GroundType == GroundType.Soil ? soilTilePrefab : grassTilePrefab;
 
         GameObject go;
         if (pre != null)
@@ -222,15 +576,16 @@ public class GridManager : MonoBehaviour
         for (int x = 0; x < WorldSize; x++)
             for (int y = 0; y < WorldSize; y++)
             {
-                var key = new Vector2Int(x, y);
-                if (_tileObjects.TryGetValue(key, out var go) && go)
+                Vector2Int key = new Vector2Int(x, y);
+                GameObject go;
+                if (_tileObjects.TryGetValue(key, out go) && go)
                     ApplyColor(go, TileColor(_tiles[x, y], x, y));
             }
     }
 
     private static void ApplyColor(GameObject go, Color c)
     {
-        var r = go.GetComponent<Renderer>();
+        Renderer r = go.GetComponent<Renderer>();
         if (r != null) r.material.color = c;
     }
 
@@ -247,10 +602,11 @@ public class GridManager : MonoBehaviour
                 return even ? C_GRASS_A : C_GRASS_B;
         }
 
-        var plant = t.Plant;
+        PlantBase plant = t.Plant;
 
         // Dead pumpkin
-        if (plant is PumpkinPlant pp && pp.IsDead)
+        PumpkinPlant pumpkin = plant as PumpkinPlant;
+        if (pumpkin != null && pumpkin.IsDead)
             return C_DEAD;
 
         // Đang lớn: lerp từ đất → màu harvest

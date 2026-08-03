@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.SceneManagement; // Bắt buộc phải có dòng này để load scene
 using UnityEngine.UI;
 using TMPro;
@@ -101,22 +101,17 @@ public class MainMenu : MonoBehaviour
     public void ExitGame()
     {
         Application.Quit();
-    }    
+    }
 
     public void OpenPic()
     {
-        if (!isOpen)
+        if (SceneManager.GetActiveScene().name == "Book")
         {
-            isOpen = true;
-            pic.SetActive(true);
+            SceneLoader.Load("MainMenu");
         }
-
-        else if(isOpen)
-        {
-            isOpen = false;
-            pic.SetActive(false);
-        }
-    }    
+        else
+            SceneLoader.Load("Book");
+    }
     public void ResetDataAndStartGame()
     {
         // FIX: truoc day HARDCODE xoa save chinh ("CodeFarm_Save_v1") va
@@ -165,9 +160,9 @@ public class MainMenu : MonoBehaviour
     {
         if (pausePanel == null) return;
 
-        var container = new GameObject("VolumePanel", typeof(RectTransform));
+        GameObject container = new GameObject("VolumePanel", typeof(RectTransform));
         container.transform.SetParent(pausePanel.transform, false);
-        var containerRT = container.GetComponent<RectTransform>();
+        RectTransform containerRT = container.GetComponent<RectTransform>();
         containerRT.anchorMin = new Vector2(0.5f, 0f);
         containerRT.anchorMax = new Vector2(0.5f, 0f);
         containerRT.pivot = new Vector2(0.5f, 0f);
@@ -175,16 +170,16 @@ public class MainMenu : MonoBehaviour
         containerRT.sizeDelta = new Vector2(240, 56);
 
         // Nhan hien % am luong hien tai
-        var labelGO = new GameObject("Label", typeof(RectTransform));
+        GameObject labelGO = new GameObject("Label", typeof(RectTransform));
         labelGO.transform.SetParent(container.transform, false);
-        var labelRT = labelGO.GetComponent<RectTransform>();
+        RectTransform labelRT = labelGO.GetComponent<RectTransform>();
         labelRT.anchorMin = new Vector2(0, 1);
         labelRT.anchorMax = new Vector2(1, 1);
         labelRT.pivot = new Vector2(0.5f, 1);
         labelRT.anchoredPosition = Vector2.zero;
         labelRT.sizeDelta = new Vector2(0, 22);
 
-        var labelTxt = labelGO.AddComponent<TextMeshProUGUI>();
+        TextMeshProUGUI labelTxt = labelGO.AddComponent<TextMeshProUGUI>();
         int startPct = Mathf.RoundToInt(SoundManager.Instance.volume * 100);
         labelTxt.text = $"Am luong: {startPct}%";
         labelTxt.fontSize = 14;
@@ -193,59 +188,59 @@ public class MainMenu : MonoBehaviour
 
         // Thanh truot Slider - dung dung cau truc Unity yeu cau:
         // Background, Fill Area > Fill, Handle Slide Area > Handle
-        var sliderGO = new GameObject("Slider", typeof(RectTransform));
+        GameObject sliderGO = new GameObject("Slider", typeof(RectTransform));
         sliderGO.transform.SetParent(container.transform, false);
-        var sliderRT = sliderGO.GetComponent<RectTransform>();
+        RectTransform sliderRT = sliderGO.GetComponent<RectTransform>();
         sliderRT.anchorMin = new Vector2(0, 0);
         sliderRT.anchorMax = new Vector2(1, 0);
         sliderRT.pivot = new Vector2(0.5f, 0);
         sliderRT.anchoredPosition = Vector2.zero;
         sliderRT.sizeDelta = new Vector2(0, 20);
 
-        var slider = sliderGO.AddComponent<Slider>();
+        Slider slider = sliderGO.AddComponent<Slider>();
         slider.minValue = 0f;
         slider.maxValue = 1f;
 
         // Background
-        var bgGO = new GameObject("Background", typeof(RectTransform));
+        GameObject bgGO = new GameObject("Background", typeof(RectTransform));
         bgGO.transform.SetParent(sliderGO.transform, false);
-        var bgRT = bgGO.GetComponent<RectTransform>();
+        RectTransform bgRT = bgGO.GetComponent<RectTransform>();
         bgRT.anchorMin = Vector2.zero; bgRT.anchorMax = Vector2.one;
         bgRT.offsetMin = bgRT.offsetMax = Vector2.zero;
-        var bgImg = bgGO.AddComponent<Image>();
+        Image bgImg = bgGO.AddComponent<Image>();
         bgImg.color = new Color(0.2f, 0.2f, 0.25f);
 
         // Fill Area > Fill
-        var fillAreaGO = new GameObject("Fill Area", typeof(RectTransform));
+        GameObject fillAreaGO = new GameObject("Fill Area", typeof(RectTransform));
         fillAreaGO.transform.SetParent(sliderGO.transform, false);
-        var fillAreaRT = fillAreaGO.GetComponent<RectTransform>();
+        RectTransform fillAreaRT = fillAreaGO.GetComponent<RectTransform>();
         fillAreaRT.anchorMin = new Vector2(0, 0.25f);
         fillAreaRT.anchorMax = new Vector2(1, 0.75f);
         fillAreaRT.offsetMin = new Vector2(5, 0);
         fillAreaRT.offsetMax = new Vector2(-5, 0);
 
-        var fillGO = new GameObject("Fill", typeof(RectTransform));
+        GameObject fillGO = new GameObject("Fill", typeof(RectTransform));
         fillGO.transform.SetParent(fillAreaGO.transform, false);
-        var fillRT = fillGO.GetComponent<RectTransform>();
+        RectTransform fillRT = fillGO.GetComponent<RectTransform>();
         fillRT.anchorMin = Vector2.zero; fillRT.anchorMax = Vector2.one;
         fillRT.offsetMin = fillRT.offsetMax = Vector2.zero;
-        var fillImg = fillGO.AddComponent<Image>();
+        Image fillImg = fillGO.AddComponent<Image>();
         fillImg.color = new Color(0.35f, 0.65f, 0.35f);
         slider.fillRect = fillRT;
 
         // Handle Slide Area > Handle
-        var handleAreaGO = new GameObject("Handle Slide Area", typeof(RectTransform));
+        GameObject handleAreaGO = new GameObject("Handle Slide Area", typeof(RectTransform));
         handleAreaGO.transform.SetParent(sliderGO.transform, false);
-        var handleAreaRT = handleAreaGO.GetComponent<RectTransform>();
+        RectTransform handleAreaRT = handleAreaGO.GetComponent<RectTransform>();
         handleAreaRT.anchorMin = Vector2.zero; handleAreaRT.anchorMax = Vector2.one;
         handleAreaRT.offsetMin = new Vector2(10, 0);
         handleAreaRT.offsetMax = new Vector2(-10, 0);
 
-        var handleGO = new GameObject("Handle", typeof(RectTransform));
+        GameObject handleGO = new GameObject("Handle", typeof(RectTransform));
         handleGO.transform.SetParent(handleAreaGO.transform, false);
-        var handleRT = handleGO.GetComponent<RectTransform>();
+        RectTransform handleRT = handleGO.GetComponent<RectTransform>();
         handleRT.sizeDelta = new Vector2(16, 16);
-        var handleImg = handleGO.AddComponent<Image>();
+        Image handleImg = handleGO.AddComponent<Image>();
         handleImg.color = Color.white;
         slider.handleRect = handleRT;
         slider.targetGraphic = handleImg;

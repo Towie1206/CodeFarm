@@ -29,6 +29,19 @@ public class Env
         throw new Exception("Undefined variable '" + name + "'");
     }
 
+    // FIX: dùng cho lookup "có thể không tồn tại" (VD: kiểm tra tên gọi có
+    // phải user function hay không) - trước đây gọi Get() rồi bắt exception
+    // để bỏ qua, khiến MỌI lời gọi builtin (print, can_harvest, ...) ở vị
+    // trí statement/expression đều throw+catch 1 exception mỗi lần chạy -
+    // tốn kém vì while True: là gameplay chính, chạy vô hạn lần.
+    public bool TryGet(string name, out object value)
+    {
+        if (_vars.TryGetValue(name, out value)) return true;
+        if (_parent != null) return _parent.TryGet(name, out value);
+        value = null;
+        return false;
+    }
+
     public void Set(string name, object value) => _vars[name] = value;
 
     public void Assign(string name, object value)
@@ -53,6 +66,7 @@ public class ScriptInterpreter
     private readonly Drone _drone;
     private readonly Env _global;
     private readonly Action<string> _onPrint;
+    private ProgramNode _program;
 
     // ── Safety valve chống treo game vì vòng lặp vô hạn ─────────────
     // QUAN TRỌNG: game này VỐN DĨ dùng while True: chạy mãi mãi là
@@ -93,6 +107,7 @@ public class ScriptInterpreter
         env.Set("Entities", new NS("Entities"));
         env.Set("Grounds", new NS("Grounds"));
         env.Set("Unlocks", new NS("Unlocks"));
+        env.Set("Hats", new NS("Hats"));
         return env;
     }
 
@@ -103,6 +118,7 @@ public class ScriptInterpreter
 
     public IEnumerator Execute(ProgramNode prog)
     {
+        _program = prog;
         var it = ExecBlock(prog.Stmts, _global);
         while (true)
         {
@@ -111,6 +127,58 @@ public class ScriptInterpreter
             catch (ReturnSignal) { break; }
             if (!moved) break;
             yield return it.Current;
+        }
+    }
+
+    /// <summary>
+    /// Starts one named top-level function for a worker drone. Definitions and
+    /// top-level value assignments are recreated in this interpreter's own
+    /// environment, so worker variables/lists never leak between drones.
+    /// Top-level action statements are deliberately not replayed: otherwise a
+    /// spawned worker could recursively rerun the launcher script.
+    /// </summary>
+    public IEnumerator ExecuteFunction(ProgramNode prog, string functionName)
+    {
+        if (prog == null) throw new Exception("spawn_drone() could not read the current program.");
+        _program = prog;
+
+        // Register all functions first so global value assignments can refer
+        // to helpers declared later in the source.
+        foreach (ASTNode statement in prog.Stmts)
+        {
+            if (statement is FuncDefNode definition)
+                _global.Set(definition.Name, new UserFunc
+                {
+                    Params = definition.Params,
+                    Body = definition.Body,
+                    Closure = _global
+                });
+        }
+
+        // Copy only pure, top-level value initialization. Calls in expression
+        // position are already part of the language's immediate semantics;
+        // action statements remain exclusive to the assigned worker function.
+        foreach (ASTNode statement in prog.Stmts)
+        {
+            CurrentLine = statement.Line;
+            if (statement is AssignNode assignment)
+                _global.Assign(assignment.Name, EvalExpr(assignment.Value, _global));
+            else if (statement is AugAssignNode augmented)
+                _global.Assign(augmented.Name, ApplyOp(augmented.Op.Replace("=", ""),
+                    _global.Get(augmented.Name), EvalExpr(augmented.Value, _global)));
+        }
+
+        if (!_global.TryGet(functionName, out object value) || !(value is UserFunc function))
+            throw new Exception("spawn_drone() requires a named top-level function.");
+
+        var execution = CallUserFunc(function, new List<object>());
+        while (true)
+        {
+            bool moved;
+            try { moved = execution.MoveNext(); }
+            catch (ReturnSignal) { yield break; }
+            if (!moved) break;
+            yield return execution.Current;
         }
     }
 
@@ -157,6 +225,30 @@ public class ScriptInterpreter
                     env.Get(aug.Name), EvalExpr(aug.Value, env)));
                 yield break;
 
+            case IndexAssignNode ia:
+                {
+                    var obj = EvalExpr(ia.Obj, env);
+                    var key = EvalExpr(ia.Key, env);
+                    var val = EvalExpr(ia.Value, env);
+                    if (obj is List<object> list && key is double d)
+                    {
+                        int i = (int)d;
+                        if (i < 0 || i >= list.Count)
+                            throw new Exception(
+                                $"[Lỗi] Chỉ số {i} vượt quá giới hạn danh sách (kích thước {list.Count}).");
+                        list[i] = val;
+                    }
+                    else if (obj is Dictionary<object, object> dict)
+                    {
+                        dict[key] = val;
+                    }
+                    else
+                    {
+                        throw new Exception("[Lỗi] Không thể gán giá trị theo chỉ số cho kiểu dữ liệu này.");
+                    }
+                    yield break;
+                }
+
             case IfNode ifn:
                 {
                     bool executed = false;
@@ -164,7 +256,8 @@ public class ScriptInterpreter
                     {
                         if (IsTruthy(EvalExpr(branch.Cond, env)))
                         {
-                            var it2 = ExecBlock(branch.Body.Stmts, new Env(env));
+                            var branchEnv = BlockDefinesFunc(branch.Body) ? new Env(env) : env;
+                            var it2 = ExecBlock(branch.Body.Stmts, branchEnv);
                             while (it2.MoveNext()) yield return it2.Current;
                             executed = true;
                             break;
@@ -172,7 +265,8 @@ public class ScriptInterpreter
                     }
                     if (!executed && ifn.ElseBody != null)
                     {
-                        var it2 = ExecBlock(ifn.ElseBody.Stmts, new Env(env));
+                        var elseEnv = BlockDefinesFunc(ifn.ElseBody) ? new Env(env) : env;
+                        var it2 = ExecBlock(ifn.ElseBody.Stmts, elseEnv);
                         while (it2.MoveNext()) yield return it2.Current;
                     }
                     yield break;
@@ -180,12 +274,14 @@ public class ScriptInterpreter
 
             case WhileNode wn:
                 {
+                    bool bodyHasFunc = BlockDefinesFunc(wn.Body);
                     while (IsTruthy(EvalExpr(wn.Cond, env)))
                     {
                         var tick = LoopSafetyTick();
                         while (tick.MoveNext()) yield return tick.Current;
 
-                        var bodyIt = ExecBlock(wn.Body.Stmts, new Env(env));
+                        var bodyEnv = bodyHasFunc ? new Env(env) : env;
+                        var bodyIt = ExecBlock(wn.Body.Stmts, bodyEnv);
                         bool broken = false;
                         while (true)
                         {
@@ -205,12 +301,17 @@ public class ScriptInterpreter
                 {
                     var list = ToList(EvalExpr(fn.Iterable, env));
                     bool broken = false;
+                    bool bodyHasFunc = BlockDefinesFunc(fn.Body);
+                    // PERF: nếu body không có "def" (không có closure cần giữ
+                    // scope riêng từng lần lặp), dùng chung 1 Env cho cả vòng
+                    // lặp thay vì cấp phát mới mỗi lần - tránh rác GC.
+                    Env sharedEnv = bodyHasFunc ? null : new Env(env);
                     foreach (var item in list)
                     {
                         var tick = LoopSafetyTick();
                         while (tick.MoveNext()) yield return tick.Current;
 
-                        var inner = new Env(env);
+                        var inner = bodyHasFunc ? new Env(env) : sharedEnv;
                         inner.Set(fn.VarName, item);
                         var bodyIt = ExecBlock(fn.Body.Stmts, inner);
                         while (true)
@@ -276,7 +377,7 @@ public class ScriptInterpreter
 
         switch (name)
         {
-            // 6 lệnh dưới đây là "hành động game thật" - mỗi lần gọi sẽ
+            // Các lệnh dưới đây là "hành động game thật" - mỗi lần gọi sẽ
             // reset bộ đếm an toàn về 0 (xem LoopSafetyTick). Nghĩa là
             // while True: harvest(); move(North) sẽ KHÔNG BAO GIỜ bị
             // báo lỗi vòng lặp vô hạn dù chạy mãi mãi - đúng ý đồ game.
@@ -300,13 +401,55 @@ public class ScriptInterpreter
             case "clear":
                 _stepsSinceGameAction = 0;
                 return _drone.DoClear();
+            case "swap":
+                _stepsSinceGameAction = 0;
+                return _drone.DoSwap(ToDir(EvalExpr(args[0], env)));
+            case "change_hat":
+                _stepsSinceGameAction = 0;
+                return _drone.DoChangeHat(ToHat(EvalExpr(args[0], env)));
+            case "spawn_drone":
+                return SpawnDrone(call, env);
             default:
-                object fn = null;
-                try { fn = env.Get(name); } catch { }
-                if (fn is UserFunc uf)
+                if (env.TryGet(name, out object fn) && fn is UserFunc uf)
                     return CallUserFunc(uf, args.ConvertAll(a => EvalExpr(a, env)));
                 return null;
         }
+    }
+
+    private IEnumerator SpawnDrone(CallNode call, Env env)
+    {
+        if (TrySpawnDrone(call, env))
+            _stepsSinceGameAction = 0;
+        yield break;
+    }
+
+    private bool TrySpawnDrone(CallNode call, Env env)
+    {
+        if (call.Args.Count != 1 || _program == null) return false;
+
+        NameNode functionName = call.Args[0] as NameNode;
+        if (functionName == null || !env.TryGet(functionName.Name, out object value) ||
+            !(value is UserFunc))
+            return false;
+
+        // Worker interpreters bootstrap only top-level definitions. Returning
+        // false here keeps a local/nested function from producing a worker
+        // that would fail later with an opaque name lookup error.
+        bool isTopLevel = false;
+        foreach (ASTNode statement in _program.Stmts)
+        {
+            if (statement is FuncDefNode definition && definition.Name == functionName.Name)
+            {
+                isTopLevel = true;
+                break;
+            }
+        }
+        if (!isTopLevel) return false;
+
+        DroneManager manager = GameManager.Instance != null
+            ? GameManager.Instance.droneManager
+            : null;
+        return manager != null && manager.TryRunWorker(_program, functionName.Name);
     }
 
     private IEnumerator CallUserFunc(UserFunc func, List<object> argVals)
@@ -410,6 +553,14 @@ public class ScriptInterpreter
                     return result;
                 }
 
+            case DictNode dn:
+                {
+                    var dict = new Dictionary<object, object>();
+                    for (int i = 0; i < dn.Keys.Count; i++)
+                        dict[EvalExpr(dn.Keys[i], env)] = EvalExpr(dn.Values[i], env);
+                    return dict;
+                }
+
             case BinOpNode bin:
                 return ApplyOp(bin.Op, EvalExpr(bin.Left, env), EvalExpr(bin.Right, env));
 
@@ -439,13 +590,66 @@ public class ScriptInterpreter
             case "can_move": return (object)_drone.CanMove(ToDir(EvalExpr(args[0], env)));
             case "get_entity_type": return _drone.GetEntityType();
             case "get_ground_type": return _drone.GetGroundType();
+            case "get_companion": return args.Count == 0 ? _drone.GetCompanion() : null;
             case "get_pos_x": return (object)(double)_drone.GetPosX();
             case "get_pos_y": return (object)(double)_drone.GetPosY();
+            case "get_drone_id": return (object)(double)_drone.DroneId;
+            case "num_drones": return (object)(double)_drone.NumDrones();
             case "get_world_size": return (object)(double)_drone.GetWorldSize();
             case "get_water": return (object)(double)_drone.GetWater();
             case "num_items": return (object)(double)_drone.NumItems(ToItem(EvalExpr(args[0], env)));
             case "num_unlocked": return (object)(double)_drone.NumUnlocked(ToUnlock(EvalExpr(args[0], env)));
-            case "measure": return (object)(double)_drone.Measure();
+            case "measure":
+                {
+                    Direction? direction = args.Count > 0
+                        ? ToDir(EvalExpr(args[0], env))
+                        : (Direction?)null;
+                    if (!direction.HasValue)
+                    {
+                        List<object> treasureDestination = _drone.GetMazeTreasureDestination();
+                        if (treasureDestination != null) return treasureDestination;
+                        List<object> appleDestination = _drone.GetDinosaurAppleDestination();
+                        if (appleDestination != null) return appleDestination;
+                    }
+                    float? measurement = _drone.Measure(direction);
+                    return measurement.HasValue ? (object)(double)measurement.Value : null;
+                }
+            case "unlock":
+                {
+                    UnlockType unlock = ToUnlock(EvalExpr(args[0], env));
+                    UnlockSystem system = GameManager.Instance != null
+                        ? GameManager.Instance.unlocks
+                        : null;
+                    return system != null && system.TryUnlock(unlock);
+                }
+            case "trade":
+                {
+                    TradeSystem trade = GameManager.Instance != null
+                        ? GameManager.Instance.tradeSystem
+                        : null;
+                    return trade != null && args.Count == 1 &&
+                        trade.TryTrade(ToItem(EvalExpr(args[0], env)));
+                }
+            case "get_cost":
+                {
+                    UnlockSystem unlocks = GameManager.Instance != null
+                        ? GameManager.Instance.unlocks
+                        : null;
+                    if (unlocks == null || !unlocks.IsUnlocked(UnlockType.Costs) ||
+                        args.Count < 1 || args.Count > 2)
+                        return null;
+
+                    TradeSystem trade = GameManager.Instance.tradeSystem;
+                    int targetLevel = args.Count == 2
+                        ? ToInt(EvalExpr(args[1], env))
+                        : -1;
+                    List<ItemStack> cost = trade != null
+                        ? trade.GetCost(EvalExpr(args[0], env), targetLevel)
+                        : null;
+                    return ToCostDictionary(cost);
+                }
+            case "spawn_drone":
+                return TrySpawnDrone(call, env);
 
             case "range":
                 {
@@ -513,9 +717,7 @@ public class ScriptInterpreter
                 {
                     // FIX: user func được gọi trong expression context → cần trả về value
                     // Trước đây: luôn trả về null → if should_till(): không bao giờ đúng
-                    object fn = null;
-                    try { fn = env.Get(name); } catch { return null; }
-                    if (fn is UserFunc uf)
+                    if (env.TryGet(name, out object fn) && fn is UserFunc uf)
                     {
                         var argVals = args.ConvertAll(a => EvalExpr(a, env));
                         return CallUserFuncSync(uf, argVals);
@@ -563,6 +765,20 @@ public class ScriptInterpreter
     // ─────────────────────────────────────────────────────────
     #region Helpers
 
+    // PERF: if/while/for trước đây luôn cấp phát 1 Env (Dictionary) mới mỗi
+    // lần vào block, kể cả khi block không hề tạo binding cục bộ nào (biến
+    // gán thường "=" luôn ghi lên scope cha - xem Env.Assign). Vì while
+    // True: là gameplay chính (chạy vô hạn lần), điều này tạo rác GC liên
+    // tục. Chỉ khi block có "def" trực tiếp bên trong mới cần Env riêng
+    // (để closure của hàm đó không bị dùng chung/đè giữa các lần lặp) -
+    // xem BlockDefinesFunc.
+    private static bool BlockDefinesFunc(BlockNode block)
+    {
+        foreach (var s in block.Stmts)
+            if (s is FuncDefNode) return true;
+        return false;
+    }
+
     private static bool IsTruthy(object v)
     {
         if (v == null) return false;
@@ -577,6 +793,8 @@ public class ScriptInterpreter
         if (op == "+" && a is string sa) return sa + (b ?? "");
         if (op == "and") return (object)(IsTruthy(a) && IsTruthy(b));
         if (op == "or") return (object)(IsTruthy(a) || IsTruthy(b));
+        if (op == "==") return (object)ValuesEqual(a, b);
+        if (op == "!=") return (object)!ValuesEqual(a, b);
 
         double da = ToDouble(a), db = ToDouble(b);
         switch (op)
@@ -588,14 +806,28 @@ public class ScriptInterpreter
             case "%": return (object)(da % db);
             case "**": return (object)Math.Pow(da, db);
             case "//": return (object)Math.Floor(da / db);
-            case "==": return (object)(Math.Abs(da - db) < 1e-9);
-            case "!=": return (object)(Math.Abs(da - db) >= 1e-9);
             case "<": return (object)(da < db);
             case ">": return (object)(da > db);
             case "<=": return (object)(da <= db);
             case ">=": return (object)(da >= db);
             default: throw new Exception("Unknown op: " + op);
         }
+    }
+
+    // FIX: == / != trước đây luôn quy cả 2 vế về double rồi so sánh, khiến
+    // các enum KHÁC LOẠI nhưng trùng giá trị nền (VD: Direction.North = 0
+    // và EntityType.None = 0) bị coi là bằng nhau, và so sánh string không
+    // phải số (VD: "abc" == "xyz") crash vì Convert.ToDouble("abc") ném
+    // FormatException. Giờ so sánh "biết kiểu": số so bằng epsilon, cùng
+    // kiểu (enum, bool, string) so bằng Equals, khác kiểu luôn là false.
+    private static bool ValuesEqual(object a, object b)
+    {
+        if (a == null || b == null) return a == null && b == null;
+        if (a is double da && b is double db) return Math.Abs(da - db) < 1e-9;
+        if (a is string sa2 && b is string sb2) return sa2 == sb2;
+        if (a is bool ba && b is bool bb) return ba == bb;
+        if (a.GetType() == b.GetType()) return a.Equals(b);
+        return false;
     }
 
     private static double ToDouble(object v)
@@ -605,7 +837,28 @@ public class ScriptInterpreter
         return Convert.ToDouble(v);
     }
     private static int ToInt(object v) => (int)ToDouble(v);
-    private static List<object> ToList(object v) => v as List<object> ?? new List<object>();
+
+    private static List<object> ToList(object v)
+    {
+        if (v is List<object> list) return list;
+        if (v is Dictionary<object, object> dictionary)
+            return new List<object>(dictionary.Keys);
+        return new List<object>();
+    }
+
+    /// <summary>
+    /// Script dictionaries deliberately use the public enum item as the key
+    /// and a double as the amount, matching normal numeric script values.
+    /// A fresh dictionary makes get_cost() safe to inspect or mutate locally.
+    /// </summary>
+    private static Dictionary<object, object> ToCostDictionary(List<ItemStack> cost)
+    {
+        if (cost == null) return null;
+        var result = new Dictionary<object, object>(cost.Count);
+        foreach (ItemStack entry in cost)
+            result[entry.item] = (double)entry.amount;
+        return result;
+    }
 
     private static object MinList(List<object> l)
     {
@@ -637,6 +890,7 @@ public class ScriptInterpreter
                 case "Entities": return (object)(EntityType)Enum.Parse(typeof(EntityType), attr);
                 case "Grounds": return (object)(GroundType)Enum.Parse(typeof(GroundType), attr);
                 case "Unlocks": return (object)(UnlockType)Enum.Parse(typeof(UnlockType), attr);
+                case "Hats": return (object)(HatType)Enum.Parse(typeof(HatType), attr);
             }
         }
         throw new Exception("Cannot get attr '" + attr + "' on " + obj);
@@ -646,6 +900,7 @@ public class ScriptInterpreter
     private static EntityType ToEntity(object v) { if (v is EntityType e) return e; return (EntityType)Enum.Parse(typeof(EntityType), v.ToString()); }
     private static ItemType ToItem(object v) { if (v is ItemType it) return it; return (ItemType)Enum.Parse(typeof(ItemType), v.ToString()); }
     private static UnlockType ToUnlock(object v) { if (v is UnlockType u) return u; return (UnlockType)Enum.Parse(typeof(UnlockType), v.ToString()); }
+    private static HatType ToHat(object v) { if (v is HatType h) return h; return (HatType)Enum.Parse(typeof(HatType), v.ToString()); }
 
     #endregion
 }

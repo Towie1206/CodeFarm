@@ -120,7 +120,7 @@ public class TutorialManager : MonoBehaviour
                     "Chào mừng đến CodeFarm! \n\n" +
                     "Bạn là lập trình viên nông trại.\n" +
                     "Viết code để điều khiển Drone\n" +
-                    "(hình cầu vàng trên màn hình)\n" +
+                    "(chiếc quadcopter trên màn hình)\n" +
                     "tự động hóa công việc canh tác.\n\n" +
                     "Bấm Tiếp theo để bắt đầu →",
             },
@@ -209,6 +209,16 @@ public class TutorialManager : MonoBehaviour
             },
 
             // ── Bước 6: Kết thúc ──────────────────────────────────
+            new Step
+            {
+                message =
+                    "Debugging là một phần của lập trình!\n\n" +
+                    "Nếu code bị lỗi, hãy đọc LOG ở dưới màn hình.\n" +
+                    "Dòng lỗi được tô màu trong editor.\n\n" +
+                    "Lỗi thường gặp nhất: quên thụt đầu dòng sau while / if.\n" +
+                    "Sửa từng lỗi nhỏ là cách lập trình viên học!",
+            },
+
             new Step
             {
                 message =
@@ -362,7 +372,7 @@ public class TutorialManager : MonoBehaviour
         badge.color = new Color(0.4f, 0.75f, 0.95f);
         LE(badge.gameObject, width: 66f);
 
-        _counterText = MakeTMP(header.transform, "Bước 1/7", 9);
+        _counterText = MakeTMP(header.transform, "Bước 1/8", 9);
         _counterText.color = new Color(0.5f, 0.5f, 0.65f);
         _counterText.alignment = TextAlignmentOptions.Right;
         _counterText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1;

@@ -25,11 +25,15 @@ public abstract class PlantBase
     }
 
     private bool _firstGrowFired = false;
+    private bool _isFertilized;
+    public bool IsFertilized => _isFertilized;
 
     public virtual void Grow(float dt, float waterLevel)
     {
         if (IsFullyGrown) return;
-        float mult = 1f + waterLevel * 2f;
+        // Water affects every ground type. A full tile grows at the current
+        // reference rate of five times normal speed.
+        float mult = 1f + waterLevel * 4f;
         _elapsed += dt * mult;
 
         // hook – gọi đúng 1 lần khi cây mới fully grown
@@ -43,8 +47,27 @@ public abstract class PlantBase
     /// <summary>Override trong subclass nếu cần side-effect khi cây vừa trưởng thành</summary>
     protected virtual void OnFirstFullyGrown() { }
 
-    public void ApplyFertilizer(float skipSeconds)
-        => _elapsed = Mathf.Min(_elapsed + skipSeconds, MaxGrowTime);
+    /// <summary>
+    /// Fertilizer instantly advances base growth time using the current water
+    /// multiplier. It intentionally does not dry the ground, and marks the
+    /// crop so half of its primary harvest becomes WeirdSubstance.
+    /// </summary>
+    public virtual void ApplyFertilizer(float baseSeconds, float waterLevel)
+    {
+        bool wasFullyGrown = IsFullyGrown;
+        float multiplier = 1f + Mathf.Clamp01(waterLevel) * 4f;
+        _elapsed = Mathf.Min(_elapsed + baseSeconds * multiplier, MaxGrowTime);
+        _isFertilized = true;
+
+        if (!wasFullyGrown && IsFullyGrown && !_firstGrowFired)
+        {
+            _firstGrowFired = true;
+            OnFirstFullyGrown();
+        }
+    }
+
+    /// <summary>Used by SaveSystem to restore the v7 fertilizer conversion flag.</summary>
+    public void RestoreFertilized(bool fertilized) => _isFertilized = fertilized;
 
     public abstract bool CanGrowOn(GroundType ground);
     public abstract List<ItemStack> GetCost();

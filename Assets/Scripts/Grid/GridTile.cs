@@ -30,6 +30,8 @@ public class GridTile
     public void TickWater(float dt)
     {
         if (WaterLevel > 0f)
-            WaterLevel = Mathf.Clamp01(WaterLevel - 0.02f * dt);
+            // Drains by 1% of the current amount per second. This preserves
+            // low water efficiently while high water needs active upkeep.
+            WaterLevel = Mathf.Clamp01(WaterLevel * Mathf.Pow(0.99f, dt));
     }
 }

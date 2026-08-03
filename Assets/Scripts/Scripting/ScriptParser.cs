@@ -126,7 +126,13 @@ public class ScriptParser
             Skip(TT.Newline);
             if (expr is NameNode nn)
                 return new AssignNode { Name = nn.Name, Value = val, Line = line };
-            // Index assign: a[k] = v  (simplified – treat as ExprStmt)
+            if (expr is IndexNode idx)
+                return new IndexAssignNode { Obj = idx.Obj, Key = idx.Key, Value = val, Line = line };
+            // FIX: trước đây a[k] = v bị âm thầm bỏ qua (val bị vứt, chỉ trả
+            // về ExprStmtNode bọc lại vế trái) - học sinh không thấy lỗi gì
+            // nhưng dữ liệu không hề được gán. Giờ báo lỗi rõ ràng cho mọi
+            // vế trái không hỗ trợ gán (VD: 5 = x) thay vì im lặng.
+            throw new Exception($"Không thể gán giá trị cho biểu thức này ở dòng {line}.");
         }
         else if (CheckAugAssign(out string op))
         {
@@ -135,6 +141,7 @@ public class ScriptParser
             Skip(TT.Newline);
             if (expr is NameNode nn)
                 return new AugAssignNode { Name = nn.Name, Op = op, Value = val, Line = line };
+            throw new Exception($"Không thể dùng phép gán rút gọn (+=, -=, ...) cho biểu thức này ở dòng {line}.");
         }
 
         Skip(TT.Newline);
@@ -159,7 +166,10 @@ public class ScriptParser
             if (Check(TT.Dedent)) break;
             block.Stmts.Add(ParseStatement());
         }
-        Skip(TT.Dedent);
+        // A block owns exactly one DEDENT.  Consuming every consecutive
+        // DEDENT here collapses its parent blocks too, which can accidentally
+        // nest a following top-level `while True` inside the preceding `def`.
+        if (Check(TT.Dedent)) Advance();
         return block;
     }
 
@@ -269,7 +279,14 @@ public class ScriptParser
             else if (Check(TT.Dot))     // attribute
             {
                 int line = Current().Line; Advance();
-                string attr = Consume(TT.Identifier).Value;
+                // `None` is normally a literal, but the game API exposes
+                // `Entities.None` for an empty tile.  After a dot it is an
+                // enum member name, not the null literal.
+                Token attribute = Current();
+                if (attribute.Type != TT.Identifier && attribute.Type != TT.None)
+                    throw new Exception($"Expected Identifier but got {attribute} at line {attribute.Line}");
+                Advance();
+                string attr = attribute.Value;
                 node = new AttrNode { Obj = node, Attr = attr, Line = line };
             }
             else if (Check(TT.LBracket)) // index
@@ -322,6 +339,26 @@ public class ScriptParser
                 }
                 Consume(TT.RBracket);
                 return list;
+            }
+            case TT.LBrace:
+            {
+                // FIX: {key: value, ...} trước đây không có nhánh parse nào
+                // (DictNode tồn tại trong AST nhưng không bao giờ tạo được) -
+                // "{" rơi vào default và báo "Unexpected token". Giờ parse
+                // dict literal thật sự.
+                int line = t.Line; Advance();
+                var dict = new DictNode { Line = line };
+                while (!Check(TT.RBrace))
+                {
+                    var key = ParseExpr();
+                    Consume(TT.Colon);
+                    var value = ParseExpr();
+                    dict.Keys.Add(key);
+                    dict.Values.Add(value);
+                    if (Check(TT.Comma)) Advance();
+                }
+                Consume(TT.RBrace);
+                return dict;
             }
             default:
                 throw new Exception($"Unexpected token {t} at line {t.Line}");

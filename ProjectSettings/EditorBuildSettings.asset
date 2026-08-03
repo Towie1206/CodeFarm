@@ -20,6 +20,8 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/Sandbox.unity
     guid: af0f2073f1a0e56449c10b09ec2599b9
+  - enabled: 1
+    path: Assets/Scenes/Book.unity
+    guid: 9933a24a7835e774484d0e2ceed10072
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
-  m_UseUCBPForAssetBundles: 0

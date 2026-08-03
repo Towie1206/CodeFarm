@@ -8,7 +8,7 @@ using UnityEngine;
 public class InventorySystem : MonoBehaviour
 {
     // ── Data ─────────────────────────────────────────────────────
-    private Dictionary<ItemType, float> _items = new();
+    private Dictionary<ItemType, float> _items = new Dictionary<ItemType, float>();
 
     // ── Events ───────────────────────────────────────────────────
     /// <summary>Bắn ra khi bất kỳ item nào thay đổi</summary>
@@ -23,14 +23,18 @@ public class InventorySystem : MonoBehaviour
 
     // ── Read ─────────────────────────────────────────────────────
     public float Get(ItemType item)
-        => _items.TryGetValue(item, out float v) ? v : 0f;
+    {
+        float amount;
+        if (_items.TryGetValue(item, out amount)) return amount;
+        return 0f;
+    }
 
     public bool HasEnough(ItemType item, float amount)
         => Get(item) >= amount;
 
     public bool HasEnough(List<ItemStack> costs)
     {
-        foreach (var c in costs)
+        foreach (ItemStack c in costs)
             if (!HasEnough(c.item, c.amount)) return false;
         return true;
     }
@@ -53,7 +57,7 @@ public class InventorySystem : MonoBehaviour
     public bool SpendAll(List<ItemStack> costs)
     {
         if (!HasEnough(costs)) return false;
-        foreach (var c in costs) Spend(c.item, c.amount);
+        foreach (ItemStack c in costs) Spend(c.item, c.amount);
         return true;
     }
 }

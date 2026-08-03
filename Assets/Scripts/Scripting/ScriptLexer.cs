@@ -191,19 +191,60 @@ public class ScriptLexer
     private Token ReadNumber()
     {
         int start = _pos;
+        int line = _line;
+        bool sawDot = false;
         while (_pos < _src.Length && (char.IsDigit(_src[_pos]) || _src[_pos] == '.'))
+        {
+            // FIX: trước đây cho phép nhiều dấu "." (VD: "1.2.3" đọc thành 1
+            // token số duy nhất) khiến double.Parse ném FormatException
+            // không kèm số dòng ("[Parse error] Input string was not in a
+            // correct format."). Giờ dừng ở dấu "." thứ 2 - phần còn lại
+            // được tokenize riêng, cho lỗi parse rõ ràng kèm dòng cụ thể.
+            if (_src[_pos] == '.')
+            {
+                if (sawDot) break;
+                sawDot = true;
+            }
             Advance();
-        return new Token(TT.Number, _src.Substring(start, _pos - start), _line);
+        }
+        return new Token(TT.Number, _src.Substring(start, _pos - start), line);
     }
 
     private Token ReadString()
     {
+        // FIX: trước đây không xử lý escape (\", \n, ...) và không phát
+        // hiện chuỗi thiếu dấu đóng - thiếu 1 dấu " sẽ âm thầm nuốt toàn bộ
+        // phần code phía sau (tới dấu " tiếp theo hoặc hết file) làm lỗi
+        // báo sai vị trí rất xa chỗ thực sự sai. Giờ báo lỗi ngay tại dòng
+        // bắt đầu chuỗi nếu gặp xuống dòng/hết file trước khi đóng chuỗi.
+        int startLine = _line;
         char quote = _src[_pos]; Advance();
-        int start = _pos;
-        while (_pos < _src.Length && _src[_pos] != quote) Advance();
-        string val = _src.Substring(start, _pos - start);
-        if (_pos < _src.Length) Advance(); // closing quote
-        return new Token(TT.String, val, _line);
+        var sb = new System.Text.StringBuilder();
+        while (true)
+        {
+            if (_pos >= _src.Length || _src[_pos] == '\n')
+                throw new Exception(
+                    $"Chuỗi ký tự (string) thiếu dấu {quote} đóng, bắt đầu ở dòng {startLine}.");
+
+            if (_src[_pos] == quote) { Advance(); break; }
+
+            if (_src[_pos] == '\\' && _pos + 1 < _src.Length)
+            {
+                char esc = _src[_pos + 1];
+                switch (esc)
+                {
+                    case 'n': sb.Append('\n'); Advance(2); continue;
+                    case 't': sb.Append('\t'); Advance(2); continue;
+                    case '\\': sb.Append('\\'); Advance(2); continue;
+                    case '"': sb.Append('"'); Advance(2); continue;
+                    case '\'': sb.Append('\''); Advance(2); continue;
+                }
+            }
+
+            sb.Append(_src[_pos]);
+            Advance();
+        }
+        return new Token(TT.String, sb.ToString(), startLine);
     }
 
     private Token ReadIdentifier()

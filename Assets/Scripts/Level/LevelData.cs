@@ -13,6 +13,9 @@ public enum ObjectiveType
     PlantTypes,     // Harvest ít nhất X loại cây khác nhau
     RunScript,      // Chạy script ít nhất 1 lần
     ScriptLines,    // Viết script có ít nhất X hàm def
+    VariableAssignments, // Gán giá trị cho ít nhất X biến
+    ScriptFunctionCalls, // Gọi ít nhất X lần một hàm API cụ thể trong source hợp lệ
+    ResearchUnlock, // Mở ít nhất X level của một Research cụ thể
 }
 
 // ── Dữ liệu 1 mục tiêu ────────────────────────────────────────
@@ -22,6 +25,8 @@ public class Objective
     public ObjectiveType type;
     public string description;
     public ItemType targetItem;
+    public UnlockType targetUnlock;
+    public string targetFunction;
     public float targetAmount;
 
     [System.NonSerialized] public float current;
@@ -40,6 +45,7 @@ public class LevelDef
     public string conceptTag;
     public string conceptExplain;
     public string hint;
+    public string storyLog;   // Mảnh log bí ẩn hiện ở overlay "Level hoàn thành!"
     public string defaultCode;
     public int worldSize = 3;
     public float timeLimit = 0f;
@@ -67,6 +73,7 @@ public static class LevelData
                 "Mỗi dòng là một lệnh. Thứ tự viết = thứ tự thực hiện.\n\n" +
                 "Đây là nền tảng của mọi chương trình.",
             hint        = "Bấm nút Run để chạy code.",
+            storyLog    = "LOG khôi phục: \"LAST OPERATOR: ??? — MEMORY WIPE\"",
             worldSize   = 3,
             timeLimit   = 0f,
             defaultCode =
@@ -93,8 +100,8 @@ public static class LevelData
         {
             id          = 1,
             sceneName   = "GameScene",
-            title       = "Nông Trại Cỏ",
-            subtitle    = "Dùng vòng lặp thay vì viết lặp lại",
+            title       = "Nông Trại Cỏ & Gỗ",
+            subtitle    = "Dùng vòng lặp và điều kiện thay vì viết lặp lại",
             conceptTag  = "LOOP",
             conceptExplain =
                 "LOOP (Vòng lặp)\n\n" +
@@ -102,16 +109,21 @@ public static class LevelData
                 "ta dùng vòng lặp:\n\n" +
                 "while True:\n    harvest()\n    move(North)\n\n" +
                 "while True: chạy mãi mãi.",
-            hint        = "Dùng while True: để drone không bao giờ dừng. Nhớ thụt đầu dòng!",
+            hint        = "Dùng while True: để lặp mãi. Trồng Bush ở một hàng để có Wood, Grass ở các hàng còn lại để có Hay.",
+            storyLog    = "LOG: kỹ sư cũ từng để Drone lặp việc không ngừng nghỉ...",
             worldSize   = 3,
             timeLimit   = 90f,
             defaultCode =
-                "# Level 1: Dung vong lap thay vi viet lap lai\n" +
+                "# Level 1: Vong lap + dieu kien\n" +
+                "# Hang y = 0 trong Bush lay Wood; cac hang khac trong Grass lay Hay.\n" +
                 "while True:\n" +
                 "    if can_harvest():\n" +
                 "        harvest()\n" +
                 "    else:\n" +
-                "        plant(Entities.Grass)\n" +
+                "        if get_pos_y() == 0:\n" +
+                "            plant(Entities.Bush)\n" +
+                "        else:\n" +
+                "            plant(Entities.Grass)\n" +
                 "    move(North)",
             objectives  = new List<Objective>
             {
@@ -136,21 +148,31 @@ public static class LevelData
                 "    elif get_entity_type() == Entities.None:\n        plant(Entities.Tree)\n\n" +
                 "Lợi ích: dễ đọc, dễ sửa, tái sử dụng được.\n" +
                 "Đây là nền tảng của OOP: Class cũng là đóng gói!",
-            hint        = "Viết def farm_tile(): rồi gọi farm_tile() trong while loop.",
+            hint        = "Mở Trees trong Research, rồi viết def farm_tile() và gọi hàm đó trong while loop.",
+            storyLog    = "LOG: hàng chục routine tự chế được tìm thấy trong bộ nhớ cũ.",
             worldSize   = 3,
             timeLimit   = 0f,
             defaultCode =
                 "# Level 2: Dong goi logic vao ham (def)\n" +
+                "# Mo Trees trong Research. Cot x = 0 trong Grass lay Hay, cot con lai trong Tree lay Wood.\n" +
                 "def farm_tree():\n" +
                 "    if can_harvest():\n" +
                 "        harvest()\n" +
                 "    elif get_entity_type() == Entities.None:\n" +
-                "        plant(Entities.Tree)\n\n" +
+                "        if get_pos_x() == 0:\n" +
+                "            plant(Entities.Grass)\n" +
+                "        else:\n" +
+                "            plant(Entities.Tree)\n\n" +
                 "while True:\n" +
                 "    farm_tree()\n" +
-                "    move(North)",
+                "    move(North)\n" +
+                "    # Khi quay lai hang 0, chuyen sang cot ke tiep.\n" +
+                "    if get_pos_y() == 0:\n" +
+                "        move(East)",
             objectives  = new List<Objective>
             {
+                new Objective { type = ObjectiveType.ResearchUnlock, description = "Mở Trees trong Research",
+                    targetUnlock = UnlockType.Trees, targetAmount = 1 },
                 new Objective { type = ObjectiveType.Collect, description = "Gom 20 Wood",
                     targetItem = ItemType.Wood, targetAmount = 20 },
                 new Objective { type = ObjectiveType.ScriptLines, description = "Viết script dùng ít nhất 1 hàm def",
@@ -172,29 +194,41 @@ public static class LevelData
                 "Trong OOP, biến bên trong object gọi là Attribute/Field.\n" +
                 "Ví dụ: SunflowerPlant.Petals (0→15), CactusPlant.Size (0→9).\n" +
                 "Mỗi cây là một Object có State riêng!",
-            hint        = "Dùng num_items(Items.Hay) để kiểm tra trước khi plant Carrot. Cần unlock Carrots trong Research trước!",
+            hint        = "Mở Carrots trong Research. Lưu Hay và Wood vào biến, rồi dành cột riêng cho Grass, Bush và Carrot.",
+            storyLog    = "LOG: dữ liệu nông trại đột ngột đổi khác, ngay trước khi mất tích.",
             worldSize   = 4,
             timeLimit   = 0f,
             defaultCode =
                 "# Level 3: Bien giu trang thai\n" +
-                "# Carrot can: 1 Hay + 1 Wood moi cay. Can unlock Carrots truoc!\n" +
-                "def can_plant_carrot():\n" +
-                "    return num_items(Items.Hay) >= 1 and num_items(Items.Wood) >= 1\n\n" +
+                "# Mo Carrots trong Research. x = 0 trong Bush, x = 1 trong Grass, con lai trong Carrot.\n" +
                 "while True:\n" +
+                "    hay = num_items(Items.Hay)\n" +
+                "    wood = num_items(Items.Wood)\n" +
                 "    if get_ground_type() == Grounds.Grassland:\n" +
                 "        till()\n" +
                 "    if can_harvest():\n" +
                 "        harvest()\n" +
                 "    elif get_entity_type() == Entities.None:\n" +
-                "        if can_plant_carrot():\n" +
+                "        if get_pos_x() == 0:\n" +
+                "            plant(Entities.Bush)\n" +
+                "        elif get_pos_x() == 1:\n" +
+                "            plant(Entities.Grass)\n" +
+                "        elif hay >= 1 and wood >= 1 and num_unlocked(Unlocks.Carrots) > 0:\n" +
                 "            plant(Entities.Carrot)\n" +
                 "        else:\n" +
                 "            plant(Entities.Grass)\n" +
-                "    move(North)",
+                "    move(North)\n" +
+                "    # Quet het cot hien tai roi moi sang cot ke.\n" +
+                "    if get_pos_y() == 0:\n" +
+                "        move(East)",
             objectives  = new List<Objective>
             {
-                new Objective { type = ObjectiveType.Collect, description = "Gom 350 Carrot",
-                    targetItem = ItemType.Carrot, targetAmount = 350 },
+                new Objective { type = ObjectiveType.ResearchUnlock, description = "Mở Carrots trong Research",
+                    targetUnlock = UnlockType.Carrots, targetAmount = 1 },
+                new Objective { type = ObjectiveType.VariableAssignments, description = "Dùng ít nhất 2 biến (hay và wood)",
+                    targetAmount = 2 },
+                new Objective { type = ObjectiveType.Collect, description = "Gom 40 Carrot",
+                    targetItem = ItemType.Carrot, targetAmount = 40 },
             }
         },
 
@@ -213,23 +247,24 @@ public static class LevelData
                 "Carrot.Harvest() → Carrot...\n\n" +
                 "Trong C#: PlantBase.Harvest() là abstract method,\n" +
                 "mỗi subclass override theo cách riêng.",
-            hint        = "Viết 1 hàm farm_tile() duy nhất hoạt động cho mọi loại cây.",
+            hint        = "Dùng 40 Carrot của Bài trước để mở Sunflowers. Một farm_tile() sẽ xử lý Bush, Grass, Carrot và Sunflower theo từng cột.",
+            storyLog    = "LOG: kỹ sư cũ thử cho Drone xử lý nhiều loại cây cùng lúc — đúng lúc sự cố xảy ra.",
             worldSize   = 4,
             timeLimit   = 0f,
             defaultCode =
                 "# Level 4: Polymorphism - 1 ham, nhieu loai cay\n" +
+                "# x=0 Bush, x=1 Grass, x=2 Carrot, x=3 Sunflower.\n" +
                 "def pick_plant():\n" +
-                "    wood   = num_items(Items.Wood)\n" +
-                "    hay    = num_items(Items.Hay)\n" +
-                "    carrot = num_items(Items.Carrot)\n" +
-                "    if carrot >= 2 and num_unlocked(Unlocks.Sunflowers) > 0:\n" +
-                "        plant(Entities.Sunflower)\n" +
-                "    elif hay >= 1 and wood >= 1 and num_unlocked(Unlocks.Carrots) > 0:\n" +
-                "        plant(Entities.Carrot)\n" +
-                "    elif hay < 30:\n" +
+                "    x = get_pos_x()\n" +
+                "    if x == 0:\n" +
+                "        plant(Entities.Bush)\n" +
+                "    elif x == 1:\n" +
                 "        plant(Entities.Grass)\n" +
-                "    else:\n" +
-                "        plant(Entities.Tree)\n\n" +
+                "    elif x == 2:\n" +
+                "        if num_items(Items.Hay) >= 1 and num_items(Items.Wood) >= 1:\n" +
+                "            plant(Entities.Carrot)\n" +
+                "    elif num_items(Items.Carrot) >= 2 and num_unlocked(Unlocks.Sunflowers) > 0:\n" +
+                "        plant(Entities.Sunflower)\n\n" +
                 "def farm_tile():\n" +
                 "    if get_ground_type() == Grounds.Grassland:\n" +
                 "        till()\n" +
@@ -239,13 +274,17 @@ public static class LevelData
                 "        pick_plant()\n\n" +
                 "while True:\n" +
                 "    farm_tile()\n" +
-                "    move(North)",
+                "    move(North)\n" +
+                "    if get_pos_y() == 0:\n" +
+                "        move(East)",
             objectives  = new List<Objective>
             {
-                new Objective { type = ObjectiveType.PlantTypes, description = "Harvest 3+ loại cây khác nhau",
-                    targetAmount = 3 },
-                new Objective { type = ObjectiveType.Collect, description = "Gom 30 Carrot",
-                    targetItem = ItemType.Carrot, targetAmount = 30 },
+                new Objective { type = ObjectiveType.ResearchUnlock, description = "Mở Sunflowers trong Research",
+                    targetUnlock = UnlockType.Sunflowers, targetAmount = 1 },
+                new Objective { type = ObjectiveType.PlantTypes, description = "Harvest 4 loại cây trong cùng farm",
+                    targetAmount = 4 },
+                new Objective { type = ObjectiveType.Collect, description = "Gom 12 Power từ Sunflower",
+                    targetItem = ItemType.Power, targetAmount = 12 },
             }
         },
 
@@ -259,30 +298,54 @@ public static class LevelData
             conceptTag  = "INHERITANCE",
             conceptExplain =
                 "INHERITANCE (Kế thừa)\n\n" +
-                "PlantBase (abstract)\n├── GrassPlant, TreePlant, CarrotPlant\n" +
+                "PlantBase (abstract)\n├── GenericPlant (Grass, Tree, Carrot...)\n" +
                 "├── SunflowerPlant (có thêm Petals)\n" +
                 "├── PumpkinPlant (có thêm IsDead)\n" +
                 "└── CactusPlant (có thêm Size)\n\n" +
                 "Subclass ghi đè (override) theo cách riêng –\n" +
                 "đây là lý do measure() trả về giá trị khác nhau tùy cây!",
-            hint        = "Dùng measure() để đọc Size của Cactus hoặc Petals của Sunflower. Cần unlock Pumpkins + Cactus trước!",
+            hint        = "Mở Pumpkins, chạy farm đến khi harvest Pumpkin đầu tiên, rồi mở Cactus. measure() đọc state để đổi chỗ Cactus.",
+            storyLog    = "LOG gần như đầy đủ... nhưng phần cuối vẫn bị hỏng.",
             worldSize   = 5,
             timeLimit   = 0f,
             defaultCode =
                 "# Level 5: Inheritance - moi cay co dac tinh RIENG\n" +
-                "def farm_sunflower():\n" +
+                "# x=0 Bush, x=1 Grass, x=2 Carrot, x=3 Sunflower, x=4 Cactus.\n" +
+                "def farm_common():\n" +
                 "    e = get_entity_type()\n" +
-                "    if e == Entities.Sunflower:\n" +
-                "        if can_harvest() and measure() >= 15:\n" +
+                "    x = get_pos_x()\n" +
+                "    if x == 3 and e == Entities.Sunflower:\n" +
+                "        petals = measure()\n" +
+                "        if can_harvest() and petals >= 12:\n" +
                 "            harvest()\n" +
+                "    elif can_harvest():\n" +
+                "        harvest()\n" +
                 "    elif e == Entities.None:\n" +
-                "        if num_items(Items.Carrot) >= 2:\n" +
+                "        if x == 0:\n" +
+                "            plant(Entities.Bush)\n" +
+                "        elif x == 1:\n" +
+                "            plant(Entities.Grass)\n" +
+                "        elif x == 2 and num_items(Items.Hay) >= 1 and num_items(Items.Wood) >= 1:\n" +
+                "            plant(Entities.Carrot)\n" +
+                "        elif x == 3 and num_items(Items.Carrot) >= 2:\n" +
                 "            plant(Entities.Sunflower)\n\n" +
                 "def farm_cactus():\n" +
                 "    e = get_entity_type()\n" +
                 "    if e == Entities.Cactus:\n" +
+                "        size = measure()\n" +
+                "        north = measure(North)\n" +
+                "        south = measure(South)\n" +
+                "        if north != None and size > north:\n" +
+                "            swap(North)\n" +
+                "        elif south != None and size < south:\n" +
+                "            swap(South)\n" +
+                "        elif can_harvest():\n" +
+                "            harvest()\n" +
+                "    elif e == Entities.Pumpkin:\n" +
                 "        if can_harvest():\n" +
                 "            harvest()\n" +
+                "    elif e == Entities.DeadPumpkin:\n" +
+                "        plant(Entities.Pumpkin)\n" +
                 "    elif e == Entities.None:\n" +
                 "        if num_items(Items.Pumpkin) >= 1:\n" +
                 "            plant(Entities.Cactus)\n" +
@@ -291,18 +354,23 @@ public static class LevelData
                 "while True:\n" +
                 "    if get_ground_type() == Grounds.Grassland:\n" +
                 "        till()\n" +
-                "    p = get_pos_x()\n" +
-                "    if p < get_world_size() / 2:\n" +
-                "        farm_sunflower()\n" +
-                "    else:\n" +
+                "    if get_pos_x() == 4:\n" +
                 "        farm_cactus()\n" +
-                "    move(North)",
+                "    else:\n" +
+                "        farm_common()\n" +
+                "    move(North)\n" +
+                "    if get_pos_y() == 0:\n" +
+                "        move(East)",
             objectives  = new List<Objective>
             {
-                new Objective { type = ObjectiveType.Collect, description = "Gom 50 Cactus",
-                    targetItem = ItemType.Cactus, targetAmount = 50 },
-                new Objective { type = ObjectiveType.Collect, description = "Gom 20 Power",
-                    targetItem = ItemType.Power, targetAmount = 20 },
+                new Objective { type = ObjectiveType.ResearchUnlock, description = "Mở Pumpkins trong Research",
+                    targetUnlock = UnlockType.Pumpkins, targetAmount = 1 },
+                new Objective { type = ObjectiveType.ResearchUnlock, description = "Mở Cactus trong Research",
+                    targetUnlock = UnlockType.Cactus, targetAmount = 1 },
+                new Objective { type = ObjectiveType.ScriptFunctionCalls, description = "Dùng measure() để đọc state của cây",
+                    targetFunction = "measure", targetAmount = 1 },
+                new Objective { type = ObjectiveType.Collect, description = "Gom 25 Cactus từ chuỗi đã sắp xếp",
+                    targetItem = ItemType.Cactus, targetAmount = 25 },
             }
         },
 
@@ -321,6 +389,7 @@ public static class LevelData
                 "Grid = container của nhiều object, Inventory = quản lý data.\n\n" +
                 "Nhiệm vụ: thiết kế script tối ưu nhất có thể!",
             hint        = "Thử chia farm thành vùng chuyên biệt: Hay / Wood / Carrot / Cactus.",
+            storyLog    = "Không còn log nào nữa. Phần còn lại — do bạn viết tiếp.",
             worldSize   = 6,
             timeLimit   = 0f,
             defaultCode =
@@ -368,7 +437,9 @@ public static class LevelData
                 "        farm_zone_1()\n" +
                 "    else:\n" +
                 "        farm_zone_2()\n" +
-                "    move(North)",
+                "    move(North)\n" +
+                "    if get_pos_y() == 0:\n" +
+                "        move(East)",
             objectives  = new List<Objective>
             {
                 new Objective { type = ObjectiveType.Collect, description = "Gom 100 Carrot",
@@ -383,4 +454,15 @@ public static class LevelData
 
     public static LevelDef Get(int id)
         => All.Find(l => l.id == id);
+
+    /// <summary>
+    /// True khi đã hoàn thành toàn bộ curriculum (tất cả level, kể cả level
+    /// cuối). Dùng để gate mở khoá Sandbox - Sandbox là phần thưởng sau khi
+    /// xong 7 bài học, không phải chế độ luôn mở như trước.
+    /// </summary>
+    public static bool IsCurriculumComplete(int highestLevel)
+    {
+        int lastLevelId = All[All.Count - 1].id;
+        return highestLevel > lastLevelId;
+    }
 }
