@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
+[DefaultExecutionOrder(-100)]
 public class GameManager : MonoBehaviour
 {
     private const float MinResourcesForBestRate = 10f;
@@ -268,6 +269,12 @@ public class GameManager : MonoBehaviour
 
     public void ClearFarm()
     {
+        if (mazeManager != null && mazeManager.IsCampaignChallenge)
+        {
+            dinosaurManager?.ClearForFarmReset();
+            mazeManager.ResetCampaignChallenge();
+            return;
+        }
         if (mazeManager != null) mazeManager.ClearMaze();
         if (dinosaurManager != null) dinosaurManager.ClearForFarmReset();
         gridManager.Clear();

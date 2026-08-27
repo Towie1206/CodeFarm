@@ -11,14 +11,26 @@ public class MainMenu : MonoBehaviour
     public Button reset;
 
     public GameObject pic;
-    private bool isOpen = false;
-
     private bool isPaused = false;
+    private bool _managesPausePanel;
     // Hàm này sẽ được gọi khi bấm nút
     private void Start()
     {
+        // Sandbox currently contains more than one legacy MainMenu component
+        // pointing at the same pause panel. Only one of them may build/control
+        // the runtime pause UI, otherwise the title, shell and volume slider are
+        // duplicated on top of each other.
         if (pausePanel != null)
+        {
+            PauseUIRuntimeOwner owner = pausePanel.GetComponent<PauseUIRuntimeOwner>();
+            if (owner == null) owner = pausePanel.AddComponent<PauseUIRuntimeOwner>();
+            _managesPausePanel = owner.TryClaim(this);
+
+            if (!_managesPausePanel)
+                return;
+
             pausePanel.SetActive(false);
+        }
 
         // Gắn sự kiện click cho các nút
         if (resumeButton != null)
@@ -34,6 +46,7 @@ public class MainMenu : MonoBehaviour
         // slider ngay trong pausePanel de nguoi choi tu dieu chinh am
         // luong trong luc choi, khong can setup gi them.
         BuildVolumeSlider();
+        ApplyVisualTheme();
     }
     public void StartGame()
     {
@@ -52,6 +65,8 @@ public class MainMenu : MonoBehaviour
     }
     public void Update()
     {
+        if (pausePanel == null || !_managesPausePanel) return;
+
         if (Input.GetKeyDown(KeyCode.Escape))
         {
             if (isPaused)
@@ -66,8 +81,17 @@ public class MainMenu : MonoBehaviour
     }
     public void PauseGame()
     {
+        if (pausePanel != null && !_managesPausePanel) return;
+
         isPaused = true;
-        if (pausePanel != null) pausePanel.SetActive(true);
+        if (pausePanel != null)
+        {
+            // The stats panel and other runtime HUD elements are instantiated
+            // after the scene pause panel. Move the overlay to the front every
+            // time it opens so no HUD can render through it.
+            pausePanel.transform.SetAsLastSibling();
+            pausePanel.SetActive(true);
+        }
 
         // Tạm dừng thời gian trong game (các cây trồng sẽ ngừng lớn, drone ngừng bay)
         Time.timeScale = 0f;
@@ -75,6 +99,8 @@ public class MainMenu : MonoBehaviour
 
     public void ResumeGame()
     {
+        if (pausePanel != null && !_managesPausePanel) return;
+
         isPaused = false;
         if (pausePanel != null) pausePanel.SetActive(false);
 
@@ -156,17 +182,32 @@ public class MainMenu : MonoBehaviour
     // ─────────────────────────────────────────────────────────────
     #region Volume slider (tu dung bang code, khong can setup Editor)
 
+    [ContextMenu("Authoring/Build Pause UI Hierarchy")]
+    public void BuildAuthoredPauseHierarchy()
+    {
+        if (Application.isPlaying || pausePanel == null) return;
+        BuildVolumeSlider();
+        ApplyPauseTheme();
+        pausePanel.SetActive(false);
+    }
+
     private void BuildVolumeSlider()
     {
         if (pausePanel == null) return;
+        Transform existing = pausePanel.transform.Find("VolumePanel");
+        if (existing != null)
+        {
+            WireVolumePanel(existing);
+            return;
+        }
 
         GameObject container = new GameObject("VolumePanel", typeof(RectTransform));
         container.transform.SetParent(pausePanel.transform, false);
         RectTransform containerRT = container.GetComponent<RectTransform>();
-        containerRT.anchorMin = new Vector2(0.5f, 0f);
-        containerRT.anchorMax = new Vector2(0.5f, 0f);
-        containerRT.pivot = new Vector2(0.5f, 0f);
-        containerRT.anchoredPosition = new Vector2(0, 24);
+        containerRT.anchorMin = new Vector2(0.5f, 0.5f);
+        containerRT.anchorMax = new Vector2(0.5f, 0.5f);
+        containerRT.pivot = new Vector2(0.5f, 0.5f);
+        containerRT.anchoredPosition = new Vector2(0, -205);
         containerRT.sizeDelta = new Vector2(240, 56);
 
         // Nhan hien % am luong hien tai
@@ -180,11 +221,14 @@ public class MainMenu : MonoBehaviour
         labelRT.sizeDelta = new Vector2(0, 22);
 
         TextMeshProUGUI labelTxt = labelGO.AddComponent<TextMeshProUGUI>();
-        int startPct = Mathf.RoundToInt(SoundManager.Instance.volume * 100);
-        labelTxt.text = $"Am luong: {startPct}%";
-        labelTxt.fontSize = 14;
+        float startVolume = Application.isPlaying
+            ? SoundManager.Instance.volume
+            : PlayerPrefs.GetFloat("CF_Volume", 0.45f);
+        int startPct = Mathf.RoundToInt(startVolume * 100);
+        labelTxt.text = $"MASTER VOLUME  ·  {startPct}%";
+        UITheme.Apply(labelTxt, UITypeStyle.Caption);
         labelTxt.alignment = TextAlignmentOptions.Center;
-        labelTxt.color = Color.white;
+        labelTxt.color = UITheme.TextSecondary;
 
         // Thanh truot Slider - dung dung cau truc Unity yeu cau:
         // Background, Fill Area > Fill, Handle Slide Area > Handle
@@ -208,7 +252,7 @@ public class MainMenu : MonoBehaviour
         bgRT.anchorMin = Vector2.zero; bgRT.anchorMax = Vector2.one;
         bgRT.offsetMin = bgRT.offsetMax = Vector2.zero;
         Image bgImg = bgGO.AddComponent<Image>();
-        bgImg.color = new Color(0.2f, 0.2f, 0.25f);
+        bgImg.color = UITheme.Editor;
 
         // Fill Area > Fill
         GameObject fillAreaGO = new GameObject("Fill Area", typeof(RectTransform));
@@ -225,7 +269,7 @@ public class MainMenu : MonoBehaviour
         fillRT.anchorMin = Vector2.zero; fillRT.anchorMax = Vector2.one;
         fillRT.offsetMin = fillRT.offsetMax = Vector2.zero;
         Image fillImg = fillGO.AddComponent<Image>();
-        fillImg.color = new Color(0.35f, 0.65f, 0.35f);
+        fillImg.color = UITheme.DroneCyan;
         slider.fillRect = fillRT;
 
         // Handle Slide Area > Handle
@@ -241,21 +285,172 @@ public class MainMenu : MonoBehaviour
         RectTransform handleRT = handleGO.GetComponent<RectTransform>();
         handleRT.sizeDelta = new Vector2(16, 16);
         Image handleImg = handleGO.AddComponent<Image>();
-        handleImg.color = Color.white;
+        handleImg.color = UITheme.TextPrimary;
         slider.handleRect = handleRT;
         slider.targetGraphic = handleImg;
 
         // Dat gia tri BAN DAU sau khi da co du fillRect/handleRect
         // (Unity Slider can cac Rect nay ton tai truoc khi set .value
         // de hien thi dung vi tri ngay tu dau, khong bi giat 1 frame)
-        slider.value = SoundManager.Instance.volume;
+        slider.value = startVolume;
 
         // Keo slider -> doi + luu volume, cap nhat nhan %
         slider.onValueChanged.AddListener((v) =>
         {
             SoundManager.Instance.SetVolume(v);
-            labelTxt.text = $"Am luong: {Mathf.RoundToInt(v * 100)}%";
+            labelTxt.text = $"MASTER VOLUME  ·  {Mathf.RoundToInt(v * 100)}%";
         });
+    }
+
+    private static void WireVolumePanel(Transform panel)
+    {
+        Slider slider = panel.GetComponentInChildren<Slider>(true);
+        TMP_Text label = panel.Find("Label")?.GetComponent<TMP_Text>();
+        if (slider == null || label == null) return;
+
+        float value = Application.isPlaying
+            ? SoundManager.Instance.volume
+            : PlayerPrefs.GetFloat("CF_Volume", 0.45f);
+        slider.SetValueWithoutNotify(value);
+        label.text = $"MASTER VOLUME  ·  {Mathf.RoundToInt(value * 100)}%";
+        slider.onValueChanged.RemoveAllListeners();
+        slider.onValueChanged.AddListener(v =>
+        {
+            if (Application.isPlaying) SoundManager.Instance.SetVolume(v);
+            label.text = $"MASTER VOLUME  ·  {Mathf.RoundToInt(v * 100)}%";
+        });
+    }
+
+    private void ApplyVisualTheme()
+    {
+        if (pausePanel != null)
+            ApplyPauseTheme();
+    }
+
+    private void ApplyPauseTheme()
+    {
+        RectTransform overlayRect = pausePanel.GetComponent<RectTransform>();
+        if (overlayRect != null)
+        {
+            // The legacy pause root was authored at 0.75 scale. Because it is
+            // also the fullscreen dimmer, that made the whole menu tiny and
+            // left a second panel-shaped rectangle behind the real card.
+            overlayRect.anchorMin = Vector2.zero;
+            overlayRect.anchorMax = Vector2.one;
+            overlayRect.offsetMin = Vector2.zero;
+            overlayRect.offsetMax = Vector2.zero;
+            overlayRect.localScale = Vector3.one;
+        }
+
+        Image overlay = pausePanel.GetComponent<Image>();
+        if (overlay != null)
+        {
+            overlay.color = UITheme.WithAlpha(UITheme.Canvas, 0.86f);
+            overlay.sprite = null;
+            overlay.type = Image.Type.Simple;
+            overlay.preserveAspect = false;
+        }
+
+        Transform existingShell = pausePanel.transform.Find("PauseShell");
+        if (existingShell != null)
+        {
+            RectTransform shellRect = existingShell as RectTransform;
+            if (shellRect != null)
+            {
+                shellRect.anchorMin = shellRect.anchorMax = shellRect.pivot =
+                    new Vector2(0.5f, 0.5f);
+                shellRect.anchoredPosition = Vector2.zero;
+                shellRect.sizeDelta = new Vector2(420f, 520f);
+                shellRect.localScale = Vector3.one;
+            }
+
+            Image existingShellImage = existingShell.GetComponent<Image>();
+            if (existingShellImage != null)
+            {
+                existingShellImage.color = UITheme.Panel;
+                existingShellImage.sprite = null;
+                existingShellImage.type = Image.Type.Simple;
+                existingShellImage.raycastTarget = false;
+            }
+
+            UIThemeMotion motion = pausePanel.GetComponent<UIThemeMotion>() ??
+                pausePanel.AddComponent<UIThemeMotion>();
+            motion.Prepare(shellRect);
+            StylePauseButton(resumeButton, "RESUME", UITheme.DroneCyan, UITheme.Editor);
+            StylePauseButton(exitButton, "EXIT TO MENU", UITheme.Surface, UITheme.TextPrimary);
+            StylePauseButton(reset, "RESET PROGRESS", UITheme.WithAlpha(UITheme.Danger, 0.75f), UITheme.TextPrimary);
+            return;
+        }
+
+        GameObject shell = new GameObject("PauseShell", typeof(RectTransform), typeof(Image), typeof(Outline));
+        shell.transform.SetParent(pausePanel.transform, false);
+        shell.transform.SetAsFirstSibling();
+        RectTransform shellRT = shell.GetComponent<RectTransform>();
+        shellRT.anchorMin = shellRT.anchorMax = shellRT.pivot = new Vector2(0.5f, 0.5f);
+        shellRT.anchoredPosition = Vector2.zero;
+        shellRT.sizeDelta = new Vector2(420, 520);
+        Image shellImage = shell.GetComponent<Image>();
+        shellImage.color = UITheme.Panel;
+        shellImage.raycastTarget = false;
+        Outline shellBorder = shell.GetComponent<Outline>();
+        shellBorder.effectColor = UITheme.Border;
+        shellBorder.effectDistance = new Vector2(1f, -1f);
+        pausePanel.AddComponent<UIThemeMotion>().Prepare(shellRT);
+
+        TMP_Text title = null;
+        foreach (TMP_Text candidate in pausePanel.GetComponentsInChildren<TMP_Text>(true))
+        {
+            if (candidate.GetComponentInParent<Button>() != null ||
+                candidate.text.IndexOf("PAUSED", System.StringComparison.OrdinalIgnoreCase) < 0)
+                continue;
+
+            if (title == null)
+                title = candidate;
+            else
+                candidate.gameObject.SetActive(false);
+        }
+
+        GameObject titleGO;
+        if (title == null)
+        {
+            titleGO = new GameObject("PauseTitle", typeof(RectTransform));
+            titleGO.transform.SetParent(pausePanel.transform, false);
+            title = titleGO.AddComponent<TextMeshProUGUI>();
+        }
+        else
+        {
+            titleGO = title.gameObject;
+            titleGO.name = "PauseTitle";
+            titleGO.transform.SetParent(pausePanel.transform, false);
+        }
+
+        RectTransform titleRT = titleGO.GetComponent<RectTransform>();
+        titleRT.anchorMin = titleRT.anchorMax = titleRT.pivot = new Vector2(0.5f, 0.5f);
+        titleRT.anchoredPosition = new Vector2(0, 195);
+        titleRT.sizeDelta = new Vector2(340, 42);
+        title.text = "SYSTEM PAUSED";
+        title.alignment = TextAlignmentOptions.Center;
+        UITheme.Apply(title, UITypeStyle.Display);
+        title.color = UITheme.TextPrimary;
+
+        StylePauseButton(resumeButton, "RESUME", UITheme.DroneCyan, UITheme.Editor);
+        StylePauseButton(exitButton, "EXIT TO MENU", UITheme.Surface, UITheme.TextPrimary);
+        StylePauseButton(reset, "RESET PROGRESS", UITheme.WithAlpha(UITheme.Danger, 0.75f), UITheme.TextPrimary);
+
+        foreach (TMP_Text text in pausePanel.GetComponentsInChildren<TMP_Text>(true))
+        {
+            if (text == title) continue;
+            if (text.GetComponentInParent<Button>() == null && text.gameObject.name != "Label")
+                UITheme.Apply(text, UITypeStyle.Body);
+        }
+    }
+
+    private static void StylePauseButton(Button button, string label, Color color, Color textColor)
+    {
+        if (button == null) return;
+        TMP_Text text = button.GetComponentInChildren<TMP_Text>(true);
+        if (text != null) text.text = label;
+        UITheme.StyleButton(button, color, textColor);
     }
 
     #endregion

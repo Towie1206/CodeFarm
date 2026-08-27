@@ -38,14 +38,17 @@ public static class ConfirmDialog
         overlay.transform.SetAsLastSibling();   // đảm bảo luôn nổi trên cùng
 
         var bg = overlay.AddComponent<Image>();
-        bg.color = new Color(0f, 0f, 0f, 0.75f);
+        bg.color = UITheme.WithAlpha(UITheme.Canvas, 0.88f);
         bg.raycastTarget = true;
 
         // ── Card ──────────────────────────────────────────────
         var card = UIRect("Card", overlay.transform);
         SetRT(card, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-            new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(380, 230));
-        card.AddComponent<Image>().color = new Color(0.10f, 0.11f, 0.16f, 0.98f);
+            new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(420, 244));
+        card.AddComponent<Image>().color = UITheme.Panel;
+        var cardBorder = card.AddComponent<Outline>();
+        cardBorder.effectColor = UITheme.WithAlpha(UITheme.Danger, 0.64f);
+        cardBorder.effectDistance = new Vector2(1f, -1f);
 
         var vg = card.AddComponent<VerticalLayoutGroup>();
         vg.padding = new RectOffset(26, 26, 22, 22);
@@ -56,17 +59,19 @@ public static class ConfirmDialog
         vg.childForceExpandWidth = true;
 
         // Icon cảnh báo + tiêu đề
-        var titleTxt = AddTMP(card.transform, "⚠ " + title, 18);
-        titleTxt.color = new Color(0.95f, 0.55f, 0.25f);
+        var titleTxt = AddTMP(card.transform, "CONFIRM ACTION  ·  " + title, 18);
+        UITheme.Apply(titleTxt, UITypeStyle.Heading);
+        titleTxt.color = UITheme.Danger;
         titleTxt.alignment = TextAlignmentOptions.Center;
         titleTxt.fontStyle = FontStyles.Bold;
         LE(titleTxt.gameObject, height: 30);
 
         // Nội dung cảnh báo
         var msgTxt = AddTMP(card.transform, message, 13);
-        msgTxt.color = new Color(0.85f, 0.85f, 0.90f);
+        UITheme.Apply(msgTxt, UITypeStyle.Body);
+        msgTxt.color = UITheme.TextPrimary;
         msgTxt.alignment = TextAlignmentOptions.Center;
-        msgTxt.enableWordWrapping = true;
+        msgTxt.textWrappingMode = TextWrappingModes.Normal;
         LE(msgTxt.gameObject, height: 84);
 
         // ── Hàng nút Hủy / Xác nhận ──────────────────────────────
@@ -79,15 +84,17 @@ public static class ConfirmDialog
         hg.childForceExpandHeight = true;
         hg.childForceExpandWidth = true;
 
-        MakeButton(btnRow.transform, cancelLabel, new Color(0.28f, 0.30f, 0.36f),
+        MakeButton(btnRow.transform, cancelLabel, UITheme.Surface,
             () => UnityEngine.Object.Destroy(overlay));
 
-        MakeButton(btnRow.transform, confirmLabel, new Color(0.62f, 0.18f, 0.18f),
+        MakeButton(btnRow.transform, confirmLabel, UITheme.WithAlpha(UITheme.Danger, 0.78f),
             () =>
             {
                 onConfirm?.Invoke();
                 UnityEngine.Object.Destroy(overlay);
             });
+
+        overlay.AddComponent<UIThemeMotion>().Prepare(card.GetComponent<RectTransform>());
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -119,7 +126,7 @@ public static class ConfirmDialog
         t.text = text;
         t.fontSize = size;
         t.alignment = TextAlignmentOptions.MidlineLeft;
-        UITheme.Apply(t);
+        UITheme.Apply(t, UITypeStyle.Body);
         return t;
     }
 
@@ -147,20 +154,12 @@ public static class ConfirmDialog
         var btn = go.AddComponent<Button>();
         btn.targetGraphic = img;
 
-        var bc = btn.colors;
-        bc.normalColor = color;
-        bc.highlightedColor = color * 1.25f;
-        bc.pressedColor = color * 0.75f;
-        bc.fadeDuration = 0.1f;
-        btn.colors = bc;
-
         btn.onClick.AddListener(() => onClick?.Invoke());
 
         var txt = AddTMP(go.transform, label, 14);
         Stretch(txt.gameObject);
         txt.alignment = TextAlignmentOptions.Center;
-        txt.color = Color.white;
-        txt.fontStyle = FontStyles.Bold;
+        UITheme.StyleButton(btn, color, UITheme.TextPrimary);
     }
 
     #endregion

@@ -6,6 +6,9 @@ using UnityEngine;
 
 public class GridManager : MonoBehaviour
 {
+    private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+    private static readonly int ColorId = Shader.PropertyToID("_Color");
+    private static MaterialPropertyBlock _tileColorBlock;
     public int WorldSize { get; private set; }
     private GridTile[,] _tiles;
 
@@ -62,6 +65,11 @@ public class GridManager : MonoBehaviour
 
     public void Resize(int newSize)
     {
+        // The campaign farm is persistent across lessons. A replay of an
+        // earlier lesson must not crop away tiles outside that lesson's
+        // smaller board. Resize therefore has grow-only semantics.
+        if (newSize <= WorldSize) return;
+
         GridTile[,] nt = new GridTile[newSize, newSize];
         for (int x = 0; x < newSize; x++)
             for (int y = 0; y < newSize; y++)
@@ -490,7 +498,7 @@ public class GridManager : MonoBehaviour
         Vector2Int key = new Vector2Int(x, y);
         GameObject visual;
         if (_plantVisuals.TryGetValue(key, out visual) && visual != null)
-            Destroy(visual);
+            SafeDestroy(visual);
         _plantVisuals.Remove(key);
     }
 
@@ -540,7 +548,7 @@ public class GridManager : MonoBehaviour
     // ── Visuals ───────────────────────────────────────────────
     private void RebuildVisuals()
     {
-        foreach (GameObject go in _tileObjects.Values) if (go) Destroy(go);
+        foreach (GameObject go in _tileObjects.Values) if (go) SafeDestroy(go);
         _tileObjects.Clear();
         // Visual cây (con của tile) đã bị Destroy cùng tile cha ở trên -
         // chỉ cần dọn dictionary để tránh giữ tham chiếu đã hủy.
@@ -564,11 +572,18 @@ public class GridManager : MonoBehaviour
             go.transform.SetPositionAndRotation(new Vector3(x, 0, y), Quaternion.identity);
             go.transform.localScale = new Vector3(0.92f, 0.12f, 0.92f);
             go.transform.SetParent(transform);
-            Destroy(go.GetComponent<BoxCollider>());
+            SafeDestroy(go.GetComponent<BoxCollider>());
         }
         go.name = "T_" + x + "_" + y;
         _tileObjects[new Vector2Int(x, y)] = go;
         ApplyColor(go, TileColor(t, x, y));
+    }
+
+    private static void SafeDestroy(UnityEngine.Object target)
+    {
+        if (target == null) return;
+        if (Application.isPlaying) Destroy(target);
+        else DestroyImmediate(target);
     }
 
     private void RefreshAllColors()
@@ -586,7 +601,12 @@ public class GridManager : MonoBehaviour
     private static void ApplyColor(GameObject go, Color c)
     {
         Renderer r = go.GetComponent<Renderer>();
-        if (r != null) r.material.color = c;
+        if (r == null) return;
+        if (_tileColorBlock == null) _tileColorBlock = new MaterialPropertyBlock();
+        _tileColorBlock.Clear();
+        _tileColorBlock.SetColor(BaseColorId, c);
+        _tileColorBlock.SetColor(ColorId, c);
+        r.SetPropertyBlock(_tileColorBlock);
     }
 
     // ── Màu tile ──────────────────────────────────────────────

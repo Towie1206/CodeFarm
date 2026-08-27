@@ -1,5 +1,5 @@
 ﻿// ═══════════════════════════════════════════════════════════════
-// TutorialManager.cs  –  Hướng dẫn từng bước, tự build UI
+// TutorialManager.cs  –  Hướng dẫn từng bước với UI scene-authored
 // v2 – Rewrite hoàn toàn, fix bug step.type không tồn tại
 // ═══════════════════════════════════════════════════════════════
 // SETUP trong Tutorial scene:
@@ -26,13 +26,25 @@ public class TutorialManager : MonoBehaviour
     // ── Step data class (private, không phải MonoBehaviour) ──────
     private class Step
     {
+        public string title;
         public string message;      // nội dung hiển thị trong bubble
         public string code;         // null = không thay code editor
         public Func<bool> condition;    // null = Next button luôn active
         public string hint;         // text hiện khi chờ condition
+        public TutorialFocus focus;
         //   dùng {hay} trong hint → được thay bằng số Hay hiện tại
-        public bool autoAdvance;  // true = tự qua sau delay (không cần bấm)
+        public bool autoAdvance = false;  // true = tự qua sau delay (không cần bấm)
         public float autoDelay = 3f;
+    }
+
+    private enum TutorialFocus
+    {
+        None,
+        Workspace,
+        RunButton,
+        CodeInput,
+        Resources,
+        Output
     }
 
     // ── Runtime state ─────────────────────────────────────────────
@@ -46,33 +58,29 @@ public class TutorialManager : MonoBehaviour
     private Action<ItemType, float> _onItemChangedDelegate;
 
     // ── UI refs ───────────────────────────────────────────────────
-    private GameObject _bubble;
-    private TMP_Text _counterText;
-    private TMP_Text _msgText;
-    private TMP_Text _hintText;
-    private Button _nextBtn;
-    private TMP_Text _nextBtnLabel;
+    [Header("Authored Tutorial UI (editable in Hierarchy)")]
+    [SerializeField] private GameObject _presentation;
+    [SerializeField] private GameObject _bubble;
+    [SerializeField] private TMP_Text _counterText;
+    [SerializeField] private TMP_Text _titleText;
+    [SerializeField] private TMP_Text _msgText;
+    [SerializeField] private GameObject _hintPanel;
+    [SerializeField] private TMP_Text _hintText;
+    [SerializeField] private Button _nextBtn;
+    [SerializeField] private TMP_Text _nextBtnLabel;
+    [SerializeField] private Button _skipBtn;
+    [SerializeField] private CollapsiblePanelToggle _panelToggle;
+    [SerializeField] private RectTransform _focusFrame;
 
     // ─────────────────────────────────────────────────────────────
     private void Start()
     {
-        // Full-canvas overlay
-        var rt = GetComponent<RectTransform>() ?? gameObject.AddComponent<RectTransform>();
-        rt.anchorMin = Vector2.zero;
-        rt.anchorMax = Vector2.one;
-        rt.offsetMin = rt.offsetMax = Vector2.zero;
-
-        BuildUI();
-
-        // Tab đóng/mở bubble hướng dẫn - đặt góc trên-phải để không đụng
-        // Run/Stop button (dưới) và CodeInput (trái). Mặc định MỞ (true)
-        // vì đây là hướng dẫn chính cho người chơi lần đầu.
-        CollapsibleUI.CreateToggleTab(
-            transform, _bubble, "Hướng dẫn",
-            new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1),
-            new Vector2(-10, -10), new Vector2(140, 32),
-            new Color(0.20f, 0.45f, 0.65f),
-            startExpanded: true);
+        PrepareRoot();
+        EnsureAuthoredHierarchy();
+        BindAuthoredHierarchy();
+        WireControls();
+        SetupTutorialToggle(startExpanded: true);
+        transform.SetAsLastSibling();
 
         DefineSteps();
         ShowStep(0);
@@ -98,6 +106,51 @@ public class TutorialManager : MonoBehaviour
         StartCoroutine(ConditionLoop());
     }
 
+    [ContextMenu("Authoring/Build Tutorial UI Hierarchy")]
+    public void BuildAuthoredHierarchy()
+    {
+        if (Application.isPlaying) return;
+        PrepareRoot();
+        if (_presentation == null)
+        {
+            Transform existing = transform.Find("TutorialPresentation");
+            if (existing != null) _presentation = existing.gameObject;
+        }
+        if (_presentation != null)
+            DestroyImmediate(_presentation);
+
+        ClearAuthoredReferences();
+        EnsureAuthoredHierarchy();
+        BindAuthoredHierarchy();
+        WireControls();
+        SetupTutorialToggle(startExpanded: true);
+    }
+
+    private void PrepareRoot()
+    {
+        RectTransform rt = GetComponent<RectTransform>() ?? gameObject.AddComponent<RectTransform>();
+        rt.anchorMin = Vector2.zero;
+        rt.anchorMax = Vector2.one;
+        rt.offsetMin = rt.offsetMax = Vector2.zero;
+        rt.localScale = Vector3.one;
+    }
+
+    private void ClearAuthoredReferences()
+    {
+        _presentation = null;
+        _bubble = null;
+        _counterText = null;
+        _titleText = null;
+        _msgText = null;
+        _hintPanel = null;
+        _hintText = null;
+        _nextBtn = null;
+        _nextBtnLabel = null;
+        _skipBtn = null;
+        _panelToggle = null;
+        _focusFrame = null;
+    }
+
     private void OnDestroy()
     {
         if (scriptingEngine != null && _onFinishedDelegate != null)
@@ -116,35 +169,37 @@ public class TutorialManager : MonoBehaviour
             // ── Bước 0: Chào mừng ────────────────────────────────
             new Step
             {
+                title = "CHÀO MỪNG ĐẾN CODEFARM",
                 message =
-                    "Chào mừng đến CodeFarm! \n\n" +
                     "Bạn là lập trình viên nông trại.\n" +
                     "Viết code để điều khiển Drone\n" +
                     "(chiếc quadcopter trên màn hình)\n" +
                     "tự động hóa công việc canh tác.\n\n" +
-                    "Bấm Tiếp theo để bắt đầu →",
+                    "Bấm TIẾP THEO để bắt đầu.",
             },
 
             // ── Bước 1: Giải thích UI ─────────────────────────────
             new Step
             {
+                title = "BA VÙNG LÀM VIỆC",
                 message =
-                    " Màn hình có 3 khu vực:\n\n" +
-                    "1. CODE EDITOR (góc trái)\n" +
+                    "Màn hình có 3 khu vực:\n\n" +
+                    "1. CODE EDITOR (bên phải)\n" +
                     "   Viết lệnh điều khiển Drone tại đây\n\n" +
-                    "2. INVENTORY (góc trên)\n" +
+                    "2. RESOURCE CHIPS (góc trên-trái)\n" +
                     "   Tài nguyên bạn đã thu thập\n\n" +
-                    "3. LOG (dưới cùng)\n" +
+                    "3. OUTPUT (trong Code Editor)\n" +
                     "   Kết quả chạy script và lỗi",
+                focus = TutorialFocus.Workspace,
             },
 
             // ── Bước 2: Chạy script lần đầu ──────────────────────
             new Step
             {
+                title = "CHẠY SCRIPT ĐẦU TIÊN",
                 message =
-                    "▶ Chạy script đầu tiên!\n\n" +
                     "Code mẫu đã có trong editor.\n" +
-                    "Bấm nút RUN ▶ để Drone\n" +
+                    "Bấm nút RUN để Drone\n" +
                     "thực hiện các lệnh.\n\n" +
                     "Quan sát Drone di chuyển!",
                 code =
@@ -157,33 +212,37 @@ public class TutorialManager : MonoBehaviour
                     "harvest()\n" +
                     "move(South)",
                 condition = () => _scriptRan,
-                hint      = "→ Bấm nút RUN ▶ để tiếp tục",
+                hint      = "Bấm RUN để tiếp tục",
+                focus = TutorialFocus.RunButton,
             },
 
             // ── Bước 3: Giải thích SEQUENCE ───────────────────────
             new Step
             {
+                title = "SEQUENCE / TRÌNH TỰ",
                 message =
-                    " Drone vừa thực hiện:\n\n" +
-                    "harvest()    → Thu hoạch cây\n" +
-                    "move(North) → Di chuyển về Bắc\n\n" +
+                    "Drone vừa thực hiện:\n\n" +
+                    "harvest()    — Thu hoạch cây\n" +
+                    "move(North) — Di chuyển về Bắc\n\n" +
                     "Đây là SEQUENCE (Trình tự):\n" +
                     "Máy tính chạy từng lệnh\n" +
                     "theo thứ tự từ trên xuống.\n\n" +
                     "Đây là nền tảng của mọi chương trình!",
+                focus = TutorialFocus.CodeInput,
             },
 
             // ── Bước 4: Giới thiệu while loop ────────────────────
             new Step
             {
+                title = "VÒNG LẶP TỰ ĐỘNG",
                 message =
-                    " Viết harvest() 100 lần?\n" +
+                    "Viết harvest() 100 lần?\n" +
                     "Không! Hãy dùng VÒNG LẶP!\n\n" +
                     "while True:\n" +
                     "    if can_harvest():\n" +
                     "        harvest()\n" +
                     "    move(North)\n\n" +
-                    "Code chạy mãi đến khi STOP ■\n" +
+                    "Code chạy mãi đến khi bấm STOP.\n" +
                     "Code mới đã vào editor. Thử RUN!",
                 code =
                     "# Vong lap - chay mai mai!\n" +
@@ -193,43 +252,49 @@ public class TutorialManager : MonoBehaviour
                     "    else:\n" +
                     "        plant(Entities.Grass)\n" +
                     "    move(North)",
+                focus = TutorialFocus.CodeInput,
             },
 
             // ── Bước 5: Thu thập 10 Hay ───────────────────────────
             new Step
             {
+                title = "MỤC TIÊU / 10 HAY",
                 message =
-                    " Nhiệm vụ: Thu thập 10 Hay!\n\n" +
+                    "Nhiệm vụ: Thu thập 10 Hay!\n\n" +
                     "Bấm RUN để vòng lặp chạy.\n" +
                     "Drone sẽ tự động farm cỏ.\n\n" +
                     "Khi đủ 10 Hay, nút Tiếp theo\n" +
                     "sẽ tự động mở khóa.",
                 condition = () => _hayAmount >= 10f,
-                hint      = "→ Đang farm... Hay hiện có: {hay}/10",
+                hint      = "Đang farm — Hay hiện có: {hay}/10",
+                focus = TutorialFocus.Resources,
             },
 
             // ── Bước 6: Kết thúc ──────────────────────────────────
             new Step
             {
+                title = "ĐỌC OUTPUT / SỬA LỖI",
                 message =
                     "Debugging là một phần của lập trình!\n\n" +
-                    "Nếu code bị lỗi, hãy đọc LOG ở dưới màn hình.\n" +
+                    "Nếu code bị lỗi, hãy đọc OUTPUT trong Code Editor.\n" +
                     "Dòng lỗi được tô màu trong editor.\n\n" +
                     "Lỗi thường gặp nhất: quên thụt đầu dòng sau while / if.\n" +
                     "Sửa từng lỗi nhỏ là cách lập trình viên học!",
+                focus = TutorialFocus.Output,
             },
 
             new Step
             {
+                title = "SẴN SÀNG VÀO LỘ TRÌNH",
                 message =
-                    " Xuất sắc! Bạn đã nắm được cơ bản!\n\n" +
+                    "Xuất sắc! Bạn đã nắm được cơ bản!\n\n" +
                     "Những gì bạn học được:\n" +
-                    "✓ Sequence – thứ tự lệnh\n" +
-                    "✓ while True – vòng lặp\n" +
-                    "✓ if / else – điều kiện\n\n" +
+                    "DONE  Sequence — thứ tự lệnh\n" +
+                    "DONE  while True — vòng lặp\n" +
+                    "DONE  if / else — điều kiện\n\n" +
                     "Tiếp theo: Chọn Level để\n" +
                     "học FUNCTION, VARIABLE,\n" +
-                    "POLYMORPHISM và OOP! ",
+                    "POLYMORPHISM và OOP!",
             },
         };
     }
@@ -246,22 +311,35 @@ public class TutorialManager : MonoBehaviour
         _stepIdx = idx;
         var s = _steps[idx];
 
-        _counterText.text = $"Bước {idx + 1} / {_steps.Count}";
+        _counterText.text = $"{idx + 1:00} / {_steps.Count:00}";
+        _titleText.text = s.title;
         _msgText.text = s.message;
+        // Keep short contextual steps compact so the farm remains visible,
+        // while still reserving enough room for the denser teaching steps.
+        LayoutElement bodyLayout = _msgText.GetComponent<LayoutElement>();
+        if (bodyLayout != null)
+        {
+            float availableWidth = Mathf.Max(200f,
+                _bubble.GetComponent<RectTransform>().rect.width - UITheme.SpaceMd * 2f);
+            float preferredHeight = _msgText.GetPreferredValues(s.message, availableWidth, Mathf.Infinity).y;
+            bodyLayout.preferredHeight = Mathf.Clamp(preferredHeight + 6f, 92f, 168f);
+        }
 
         bool hasCondition = s.condition != null;
         bool isLast = idx == _steps.Count - 1;
 
         // Nút Tiếp theo
         _nextBtn.interactable = !hasCondition;
-        _nextBtnLabel.text = isLast ? "Bắt đầu chơi! →" : "Tiếp theo →";
+        _nextBtnLabel.text = isLast ? "VÀO LỘ TRÌNH" : "TIẾP THEO";
         _nextBtn.gameObject.SetActive(!s.autoAdvance);
 
         // Hint text
-        _hintText.color = new Color(0.95f, 0.75f, 0.2f); // reset màu vàng
-        _hintText.gameObject.SetActive(hasCondition);
+        _hintText.color = UITheme.MysteryAmber;
+        _hintPanel.SetActive(hasCondition);
         if (hasCondition && s.hint != null)
             _hintText.text = s.hint.Replace("{hay}", ((int)_hayAmount).ToString());
+
+        UpdateFocus(s.focus);
 
         // Code vào editor
         if (s.code != null)
@@ -284,6 +362,7 @@ public class TutorialManager : MonoBehaviour
     private void Finish()
     {
         _bubble.SetActive(false);
+        if (_focusFrame != null) _focusFrame.gameObject.SetActive(false);
         PlayerPrefs.SetInt("CF_TutorialDone", 1);
         // Mở khóa Level 1 sau khi hoàn thành tutorial
         if (PlayerPrefs.GetInt("HighestLevel", 0) < 1)
@@ -312,8 +391,8 @@ public class TutorialManager : MonoBehaviour
             if (s.condition.Invoke())
             {
                 _nextBtn.interactable = true;
-                _hintText.text = "✓ Hoàn thành! Bấm Tiếp theo →";
-                _hintText.color = new Color(0.3f, 0.9f, 0.3f);
+                _hintText.text = "HOÀN THÀNH — bấm TIẾP THEO";
+                _hintText.color = UITheme.Success;
             }
         }
     }
@@ -326,7 +405,7 @@ public class TutorialManager : MonoBehaviour
 
     private static void SetEditorCode(string code)
     {
-        var ui = FindObjectOfType<GameUI>();
+        var ui = FindAnyObjectByType<GameUI>();
         if (ui != null && ui.codeInput != null)
             ui.codeInput.text = code;
     }
@@ -336,24 +415,136 @@ public class TutorialManager : MonoBehaviour
     // ─────────────────────────────────────────────────────────────
     #region Build UI
 
+    private TutorialFocus _currentFocus;
+
+    private void EnsureAuthoredHierarchy()
+    {
+        if (_presentation == null)
+        {
+            Transform existing = transform.Find("TutorialPresentation");
+            if (existing != null) _presentation = existing.gameObject;
+        }
+        if (_presentation == null) BuildUI();
+    }
+
+    private void BindAuthoredHierarchy()
+    {
+        if (_presentation == null) return;
+        _bubble ??= FindDeepChild(_presentation.transform, "TutorialCard")?.gameObject;
+        _counterText ??= FindDeepChild(_presentation.transform, "StepCounter")?.GetComponent<TMP_Text>();
+        _titleText ??= FindDeepChild(_presentation.transform, "StepTitle")?.GetComponent<TMP_Text>();
+        _msgText ??= FindDeepChild(_presentation.transform, "StepBody")?.GetComponent<TMP_Text>();
+        Transform hint = FindDeepChild(_presentation.transform, "HintPanel");
+        if (_hintPanel == null && hint != null) _hintPanel = hint.gameObject;
+        _hintText ??= FindDeepChild(_presentation.transform, "HintText")?.GetComponent<TMP_Text>();
+        _nextBtn ??= FindDeepChild(_presentation.transform, "NextButton")?.GetComponent<Button>();
+        _nextBtnLabel ??= FindDeepChild(_presentation.transform, "NextLabel")?.GetComponent<TMP_Text>();
+        _skipBtn ??= FindDeepChild(_presentation.transform, "SkipButton")?.GetComponent<Button>();
+        _focusFrame ??= FindDeepChild(_presentation.transform, "TutorialFocusFrame") as RectTransform;
+        Transform toggle = FindDeepChild(_presentation.transform, "ToggleTab_TUTORIAL");
+        if (_panelToggle == null && toggle != null)
+        {
+            _panelToggle = toggle.GetComponent<CollapsiblePanelToggle>() ??
+                toggle.gameObject.AddComponent<CollapsiblePanelToggle>();
+        }
+
+        if (_bubble != null)
+        {
+            SetRT(_bubble,
+                ancMin: Vector2.zero,
+                ancMax: Vector2.zero,
+                pivot: Vector2.zero,
+                pos: new Vector2(12f, 52f),
+                size: new Vector2(280f, 0f));
+        }
+    }
+
+    private void WireControls()
+    {
+        if (_nextBtn != null)
+        {
+            _nextBtn.onClick.RemoveAllListeners();
+            _nextBtn.onClick.AddListener(Advance);
+            UITheme.StyleButton(_nextBtn, UITheme.DroneCyan, UITheme.Canvas);
+        }
+        if (_skipBtn != null)
+        {
+            _skipBtn.onClick.RemoveAllListeners();
+            _skipBtn.onClick.AddListener(Finish);
+            UITheme.StyleButton(_skipBtn, Color.clear, UITheme.TextSecondary);
+        }
+    }
+
+    private void SetupTutorialToggle(bool startExpanded)
+    {
+        if (_panelToggle == null)
+        {
+            Button toggleButton = CollapsibleUI.CreateToggleTab(
+                _presentation.transform, _bubble, "TUTORIAL",
+                Vector2.zero, Vector2.zero, Vector2.zero,
+                new Vector2(12f, 12f), new Vector2(144f, 32f),
+                UITheme.Surface, startExpanded);
+            toggleButton.gameObject.name = "ToggleTab_TUTORIAL";
+            _panelToggle = toggleButton.GetComponent<CollapsiblePanelToggle>();
+        }
+
+        Button button = _panelToggle.GetComponent<Button>();
+        TMP_Text label = _panelToggle.GetComponentInChildren<TMP_Text>(true);
+        _panelToggle.Configure(_bubble, label, "TUTORIAL", expanded =>
+        {
+            if (_focusFrame != null)
+                _focusFrame.gameObject.SetActive(expanded && _currentFocus != TutorialFocus.None);
+        });
+        if (button != null)
+        {
+            button.onClick.RemoveAllListeners();
+            button.onClick.AddListener(_panelToggle.Toggle);
+            UITheme.StyleButton(button, UITheme.Surface, UITheme.TextPrimary);
+        }
+        _panelToggle.SetExpanded(startExpanded);
+    }
+
     private void BuildUI()
     {
-        // Bubble anchored bottom-center, width cố định, height tự động
-        _bubble = UIRect("TutBubble", transform);
-        SetRT(_bubble,
-            ancMin: new Vector2(0.5f, 0f),
-            ancMax: new Vector2(0.5f, 0f),
-            pivot: new Vector2(0.5f, 0f),
-            pos: new Vector2(0f, 12f),
-            size: new Vector2(380f, 0f));
+        _presentation = UIRect("TutorialPresentation", transform);
+        Stretch(_presentation);
 
-        _bubble.AddComponent<Image>().color = new Color(0.07f, 0.08f, 0.14f, 0.97f);
+        GameObject focus = UIRect("TutorialFocusFrame", _presentation.transform);
+        _focusFrame = focus.GetComponent<RectTransform>();
+        // CalculateRelativeRectTransformBounds returns coordinates in the
+        // root's local space (origin at the stretched root's centre).
+        _focusFrame.anchorMin = _focusFrame.anchorMax = new Vector2(0.5f, 0.5f);
+        _focusFrame.pivot = new Vector2(0.5f, 0.5f);
+        Image focusImage = focus.AddComponent<Image>();
+        focusImage.color = UITheme.WithAlpha(UITheme.DroneCyan, 0.035f);
+        focusImage.raycastTarget = false;
+        Outline focusOutline = focus.AddComponent<Outline>();
+        focusOutline.effectColor = UITheme.WithAlpha(UITheme.DroneCyan, 0.95f);
+        focusOutline.effectDistance = new Vector2(2f, -2f);
+        focus.SetActive(false);
+
+        // The gameplay workspace owns the right side. The compact tutorial card
+        // stays lower-left and its restore tab sits directly below it.
+        _bubble = UIRect("TutorialCard", _presentation.transform);
+        SetRT(_bubble,
+            ancMin: new Vector2(0f, 0f),
+            ancMax: new Vector2(0f, 0f),
+            pivot: new Vector2(0f, 0f),
+            pos: new Vector2(12f, 52f),
+            size: new Vector2(280f, 0f));
+
+        Image bubbleBackground = _bubble.AddComponent<Image>();
+        bubbleBackground.color = UITheme.Panel;
+        bubbleBackground.raycastTarget = true;
+        Outline bubbleBorder = _bubble.AddComponent<Outline>();
+        bubbleBorder.effectColor = UITheme.Border;
+        bubbleBorder.effectDistance = new Vector2(1f, -1f);
 
         var csf = _bubble.AddComponent<ContentSizeFitter>();
         csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
         var vg = _bubble.AddComponent<VerticalLayoutGroup>();
-        vg.padding = new RectOffset(16, 16, 14, 12);
+        vg.padding = new RectOffset(UITheme.SpaceMd, UITheme.SpaceMd, 14, 12);
         vg.spacing = 8f;
         vg.childControlHeight = true;
         vg.childControlWidth = true;
@@ -361,72 +552,130 @@ public class TutorialManager : MonoBehaviour
         vg.childForceExpandWidth = true;
 
         // Header row: badge + counter
-        var header = UIRect("Header", _bubble.transform);
+        var header = UIRect("TutorialHeader", _bubble.transform);
         LE(header, height: 18f);
         var hg = header.AddComponent<HorizontalLayoutGroup>();
         hg.childControlHeight = true;
         hg.childControlWidth = false;
         hg.childForceExpandHeight = true;
 
-        var badge = MakeTMP(header.transform, "TUTORIAL", 9);
-        badge.color = new Color(0.4f, 0.75f, 0.95f);
-        LE(badge.gameObject, width: 66f);
+        var badge = MakeTMP(header.transform, "GUIDED START", 9);
+        badge.gameObject.name = "TutorialBadge";
+        badge.color = UITheme.DroneCyan;
+        badge.fontStyle = FontStyles.Bold;
+        LE(badge.gameObject, width: 100f);
 
-        _counterText = MakeTMP(header.transform, "Bước 1/8", 9);
-        _counterText.color = new Color(0.5f, 0.5f, 0.65f);
+        _counterText = MakeTMP(header.transform, "01 / 08", 9);
+        _counterText.gameObject.name = "StepCounter";
+        _counterText.color = UITheme.TextSecondary;
         _counterText.alignment = TextAlignmentOptions.Right;
         _counterText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1;
 
         // Divider
-        var divGO = UIRect("Div", _bubble.transform);
-        divGO.AddComponent<Image>().color = new Color(0.25f, 0.28f, 0.38f);
+        var divGO = UIRect("HeaderDivider", _bubble.transform);
+        divGO.AddComponent<Image>().color = UITheme.Border;
         LE(divGO, height: 1f);
+
+        _titleText = MakeTMP(_bubble.transform, "CHÀO MỪNG ĐẾN CODEFARM", 16);
+        _titleText.gameObject.name = "StepTitle";
+        _titleText.color = UITheme.TextPrimary;
+        _titleText.fontStyle = FontStyles.Bold;
+        _titleText.textWrappingMode = TextWrappingModes.Normal;
+        LE(_titleText.gameObject, height: 28f);
 
         // Message text
         _msgText = MakeTMP(_bubble.transform, "", 13);
-        _msgText.color = Color.white;
+        _msgText.gameObject.name = "StepBody";
+        _msgText.color = UITheme.TextPrimary;
+        _msgText.fontStyle = FontStyles.Normal;
+        _msgText.textWrappingMode = TextWrappingModes.Normal;
         LE(_msgText.gameObject, height: 168f);
 
-        // Hint text (condition feedback)
-        _hintText = MakeTMP(_bubble.transform, "", 12);
-        _hintText.color = new Color(0.95f, 0.75f, 0.2f);
+        // Amber hint block (condition feedback)
+        _hintPanel = UIRect("HintPanel", _bubble.transform);
+        Image hintBackground = _hintPanel.AddComponent<Image>();
+        hintBackground.color = UITheme.WithAlpha(UITheme.MysteryAmber, 0.09f);
+        Outline hintOutline = _hintPanel.AddComponent<Outline>();
+        hintOutline.effectColor = UITheme.WithAlpha(UITheme.MysteryAmber, 0.7f);
+        hintOutline.effectDistance = new Vector2(1f, -1f);
+        LE(_hintPanel, height: 42f);
+
+        _hintText = MakeTMP(_hintPanel.transform, "", 11);
+        _hintText.gameObject.name = "HintText";
+        Stretch(_hintText.gameObject);
+        _hintText.rectTransform.offsetMin = new Vector2(10f, 6f);
+        _hintText.rectTransform.offsetMax = new Vector2(-10f, -6f);
+        _hintText.color = UITheme.MysteryAmber;
         _hintText.alignment = TextAlignmentOptions.Center;
-        LE(_hintText.gameObject, height: 20f);
-        _hintText.gameObject.SetActive(false);
+        _hintPanel.SetActive(false);
 
         // Next button
-        var btnGO = UIRect("NextBtn", _bubble.transform);
+        var btnGO = UIRect("NextButton", _bubble.transform);
         LE(btnGO, height: 42f);
         var btnImg = btnGO.AddComponent<Image>();
-        btnImg.color = new Color(0.18f, 0.52f, 0.18f);
+        btnImg.color = UITheme.DroneCyan;
         _nextBtn = btnGO.AddComponent<Button>();
         _nextBtn.targetGraphic = btnImg;
-        _nextBtn.onClick.AddListener(Advance);
-
-        var bc = _nextBtn.colors;
-        bc.normalColor = new Color(0.18f, 0.52f, 0.18f);
-        bc.highlightedColor = new Color(0.24f, 0.68f, 0.24f);
-        bc.pressedColor = new Color(0.12f, 0.36f, 0.12f);
-        bc.disabledColor = new Color(0.25f, 0.25f, 0.30f, 0.7f);
-        bc.fadeDuration = 0.1f;
-        _nextBtn.colors = bc;
-
-        _nextBtnLabel = MakeTMP(btnGO.transform, "Tiếp theo →", 14);
+        _nextBtnLabel = MakeTMP(btnGO.transform, "TIẾP THEO", 14);
+        _nextBtnLabel.gameObject.name = "NextLabel";
         Stretch(_nextBtnLabel.gameObject);
         _nextBtnLabel.alignment = TextAlignmentOptions.Center;
-        _nextBtnLabel.color = Color.white;
+        _nextBtnLabel.color = UITheme.Canvas;
         _nextBtnLabel.fontStyle = FontStyles.Bold;
 
         // Skip button
-        var skipGO = UIRect("SkipBtn", _bubble.transform);
+        var skipGO = UIRect("SkipButton", _bubble.transform);
         LE(skipGO, height: 22f);
         skipGO.AddComponent<Image>().color = Color.clear;
-        var skipBtn = skipGO.AddComponent<Button>();
-        skipBtn.onClick.AddListener(Finish);
-        var skipTxt = MakeTMP(skipGO.transform, "Bỏ qua tutorial", 10);
+        _skipBtn = skipGO.AddComponent<Button>();
+        var skipTxt = MakeTMP(skipGO.transform, "BỎ QUA HƯỚNG DẪN", 10);
+        skipTxt.gameObject.name = "SkipLabel";
         Stretch(skipTxt.gameObject);
         skipTxt.alignment = TextAlignmentOptions.Center;
-        skipTxt.color = new Color(0.38f, 0.38f, 0.48f);
+        skipTxt.color = UITheme.TextSecondary;
+    }
+
+    private void LateUpdate()
+    {
+        if (_currentFocus != TutorialFocus.None && _focusFrame != null && _focusFrame.gameObject.activeSelf)
+            PositionFocusFrame(ResolveFocusTarget(_currentFocus));
+    }
+
+    private void UpdateFocus(TutorialFocus focus)
+    {
+        _currentFocus = focus;
+        RectTransform target = ResolveFocusTarget(focus);
+        bool visible = focus != TutorialFocus.None && target != null &&
+                       _panelToggle != null && _panelToggle.IsExpanded;
+        if (_focusFrame == null) return;
+        _focusFrame.gameObject.SetActive(visible);
+        if (visible) PositionFocusFrame(target);
+    }
+
+    private RectTransform ResolveFocusTarget(TutorialFocus focus)
+    {
+        GameUI ui = FindAnyObjectByType<GameUI>();
+        if (ui == null) return null;
+        return focus switch
+        {
+            TutorialFocus.Workspace => ui.transform.Find("GameplayVerticalSlice/ScriptWorkspace") as RectTransform,
+            TutorialFocus.RunButton => ui.runButton != null ? ui.runButton.GetComponent<RectTransform>() : null,
+            TutorialFocus.CodeInput => ui.codeInput != null ? ui.codeInput.GetComponent<RectTransform>() : null,
+            TutorialFocus.Resources => ui.transform.Find("GameplayVerticalSlice/ResourceChipStrip") as RectTransform,
+            TutorialFocus.Output => ui.transform.Find("GameplayVerticalSlice/ScriptWorkspace/IntegratedOutput") as RectTransform,
+            _ => null
+        };
+    }
+
+    private void PositionFocusFrame(RectTransform target)
+    {
+        if (target == null || _focusFrame == null) return;
+        RectTransform root = transform as RectTransform;
+        if (root == null) return;
+        Canvas.ForceUpdateCanvases();
+        Bounds bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(root, target);
+        _focusFrame.anchoredPosition = bounds.center;
+        _focusFrame.sizeDelta = new Vector2(bounds.size.x + 16f, bounds.size.y + 16f);
     }
 
     #endregion
@@ -439,6 +688,19 @@ public class TutorialManager : MonoBehaviour
         var go = new GameObject(name, typeof(RectTransform));
         go.transform.SetParent(parent, false);
         return go;
+    }
+
+    private static Transform FindDeepChild(Transform parent, string name)
+    {
+        if (parent == null) return null;
+        for (int i = 0; i < parent.childCount; i++)
+        {
+            Transform child = parent.GetChild(i);
+            if (child.name == name) return child;
+            Transform nested = FindDeepChild(child, name);
+            if (nested != null) return nested;
+        }
+        return null;
     }
 
     private static void SetRT(GameObject go,
@@ -456,9 +718,11 @@ public class TutorialManager : MonoBehaviour
         var go = new GameObject("Txt", typeof(RectTransform));
         go.transform.SetParent(parent, false);
         var t = go.AddComponent<TextMeshProUGUI>();
-        t.text = text; t.fontSize = size;
+        t.text = text;
         t.alignment = TextAlignmentOptions.MidlineLeft;
-        UITheme.Apply(t);   // dùng font tùy chỉnh nếu đã gán trong UITheme
+        t.raycastTarget = false;
+        UITheme.Apply(t, size >= 14 ? UITypeStyle.Heading : size <= 10 ? UITypeStyle.Caption : UITypeStyle.Body);
+        t.fontSize = size;
         return t;
     }
 

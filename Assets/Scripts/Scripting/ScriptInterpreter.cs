@@ -66,6 +66,7 @@ public class ScriptInterpreter
     private readonly Drone _drone;
     private readonly Env _global;
     private readonly Action<string> _onPrint;
+    private readonly Action<int> _onLineExecuting;
     private ProgramNode _program;
 
     // ── Safety valve chống treo game vì vòng lặp vô hạn ─────────────
@@ -83,10 +84,12 @@ public class ScriptInterpreter
     private int _stepsSinceGameAction = 0;
     private int _funcCallDepth = 0;
 
-    public ScriptInterpreter(Drone drone, Action<string> onPrint = null)
+    public ScriptInterpreter(Drone drone, Action<string> onPrint = null,
+        Action<int> onLineExecuting = null)
     {
         _drone = drone;
         _onPrint = onPrint;
+        _onLineExecuting = onLineExecuting;
         _global = BuildGlobal();
     }
 
@@ -214,6 +217,7 @@ public class ScriptInterpreter
     private IEnumerator ExecStmt(ASTNode node, Env env)
     {
         CurrentLine = node.Line;
+        _onLineExecuting?.Invoke(CurrentLine);
         switch (node)
         {
             case AssignNode a:

@@ -16,6 +16,9 @@ public enum ObjectiveType
     VariableAssignments, // Gán giá trị cho ít nhất X biến
     ScriptFunctionCalls, // Gọi ít nhất X lần một hàm API cụ thể trong source hợp lệ
     ResearchUnlock, // Mở ít nhất X level của một Research cụ thể
+    MoveCount,      // Số bước di chuyển thành công trong bài hiện tại
+    MoveDirections, // Số hướng khác nhau đã dùng để di chuyển thành công
+    ReachMazeTreasure, // Đi tới ô kho báu của mê cung campaign
 }
 
 // ── Dữ liệu 1 mục tiêu ────────────────────────────────────────
@@ -35,6 +38,18 @@ public class Objective
     public float Progress => targetAmount > 0 ? Mathf.Clamp01(current / targetAmount) : 0f;
 }
 
+/// <summary>
+/// Mê cung cố định dành cho một bài học campaign. Mỗi wall mask dùng các bit
+/// North=1, East=2, South=4, West=8 và được lưu theo thứ tự y-major.
+/// </summary>
+public sealed class MazeChallengeDef
+{
+    public int size;
+    public Vector2Int entry;
+    public Vector2Int treasure;
+    public int[] wallMasks;
+}
+
 // ── Dữ liệu 1 level ───────────────────────────────────────────
 public class LevelDef
 {
@@ -49,6 +64,7 @@ public class LevelDef
     public string defaultCode;
     public int worldSize = 3;
     public float timeLimit = 0f;
+    public MazeChallengeDef mazeChallenge;
     public List<Objective> objectives = new List<Objective>();
 }
 
@@ -57,6 +73,10 @@ public class LevelDef
 // ═══════════════════════════════════════════════════════════════
 public static class LevelData
 {
+    // Hai mê cung mới là thử thách bonus. Giữ mốc Sandbox ở bài gốc cuối
+    // để save đã hoàn thành bảy bài cũ không bị khóa lại.
+    public const int CoreCurriculumLastLevelId = 6;
+
     public static readonly List<LevelDef> All = new List<LevelDef>
     {
         // ── Tutorial ────────────────────────────────────────────
@@ -77,15 +97,13 @@ public static class LevelData
             worldSize   = 3,
             timeLimit   = 0f,
             defaultCode =
-                "# Chao mung den CodeFarm!\n" +
-                "harvest()\n" +
-                "move(North)\n" +
-                "harvest()\n" +
-                "move(East)\n" +
-                "harvest()\n" +
-                "move(South)\n" +
-                "harvest()\n" +
-                "move(West)",
+                "# Bai 1: farm den khi du 10 Hay roi tu dung\n" +
+                "while num_items(Items.Hay) < 10:\n" +
+                "    if can_harvest():\n" +
+                "        harvest()\n" +
+                "    elif get_entity_type() == Entities.None:\n" +
+                "        plant(Entities.Grass)\n" +
+                "    move(North)",
             objectives  = new List<Objective>
             {
                 new Objective { type = ObjectiveType.RunScript,    description = "Bấm Run để chạy script lần đầu", targetAmount = 1 },
@@ -450,19 +468,127 @@ public static class LevelData
                     targetAmount = 5 },
             }
         },
+
+        // ── Level 7: Điều hướng bốn hướng ───────────────────────
+        new LevelDef
+        {
+            id          = 7,
+            sceneName   = "GameScene",
+            title       = "Mê Cung Bốn Hướng",
+            subtitle    = "Biến một tuyến đường dài thành dữ liệu để Drone tự thực thi",
+            conceptTag  = "NAVIGATION",
+            conceptExplain =
+                "NAVIGATION (Điều hướng)\n\n" +
+                "move(direction) thay đổi vị trí đúng một ô khi lối đi không bị chặn.\n" +
+                "Một danh sách hướng có thể mô tả cả tuyến đường; vòng lặp sẽ thực thi " +
+                "từng bước thay vì lặp lại hàng chục dòng move().\n\n" +
+                "Trong mê cung, Drone không đi xuyên tường và không wrap qua mép bản đồ.",
+            hint        = "Chạy route mẫu, quan sát đủ North / East / South / West và đưa Drone tới rương.",
+            storyLog    = "LOG: hệ thống định vị đã khôi phục — bốn vector phương hướng phản hồi ổn định.",
+            worldSize   = 5,
+            timeLimit   = 0f,
+            mazeChallenge = new MazeChallengeDef
+            {
+                size = 5,
+                entry = new Vector2Int(0, 0),
+                treasure = new Vector2Int(4, 4),
+                wallMasks = new[]
+                {
+                    14, 13, 4, 5, 6,
+                    10, 12, 1, 6, 10,
+                    8, 3, 12, 3, 11,
+                    10, 14, 8, 5, 6,
+                    9, 3, 9, 7, 11,
+                }
+            },
+            defaultCode =
+                "# Bai 8: bien ca tuyen duong thanh du lieu\n" +
+                "route = [North, North, East, South, East, East, North, West, North, East, East, North]\n" +
+                "step = 0\n" +
+                "while not can_harvest():\n" +
+                "    move(route[step])\n" +
+                "    step = step + 1",
+            objectives = new List<Objective>
+            {
+                new Objective { type = ObjectiveType.MoveCount,
+                    description = "Di chuyển thành công ít nhất 12 bước", targetAmount = 12 },
+                new Objective { type = ObjectiveType.MoveDirections,
+                    description = "Sử dụng đủ North, East, South và West", targetAmount = 4 },
+                new Objective { type = ObjectiveType.ReachMazeTreasure,
+                    description = "Đưa Drone tới rương cuối mê cung", targetAmount = 1 },
+            }
+        },
+
+        // ── Level 8: Bộ giải mê cung bằng cảm biến ───────────────
+        new LevelDef
+        {
+            id          = 8,
+            sceneName   = "GameScene",
+            title       = "Bộ Giải Mê Cung",
+            subtitle    = "Dùng can_move() để phản ứng với tường thay vì thuộc lòng đường đi",
+            conceptTag  = "PATHFINDING",
+            conceptExplain =
+                "PATHFINDING (Tìm đường)\n\n" +
+                "can_move(direction) cho biết một bước có hợp lệ trước khi Drone di chuyển.\n" +
+                "Thuật toán bám tường phải giữ hướng hiện tại, thử rẽ phải, đi thẳng, " +
+                "hoặc quay trái khi gặp ngõ cụt.\n\n" +
+                "Cùng một đoạn code có thể giải mọi mê cung liên thông dạng này.",
+            hint        = "Giữ facing từ 0..3, ưu tiên hướng bên phải rồi đi thẳng; can_move() sẽ đọc tường.",
+            storyLog    = "LOG: Drone không còn ghi nhớ một lối đi — nó đã biết tự tìm đường.",
+            worldSize   = 6,
+            timeLimit   = 0f,
+            mazeChallenge = new MazeChallengeDef
+            {
+                size = 6,
+                entry = new Vector2Int(0, 0),
+                treasure = new Vector2Int(5, 5),
+                wallMasks = new[]
+                {
+                    14, 12, 5, 5, 6, 14,
+                    10, 9, 6, 13, 1, 2,
+                    9, 6, 9, 4, 6, 10,
+                    14, 9, 6, 10, 10, 10,
+                    8, 7, 10, 11, 10, 10,
+                    9, 5, 1, 5, 3, 11,
+                }
+            },
+            defaultCode =
+                "# Bai 9: bo giai me cung bam tuong ben phai\n" +
+                "directions = [North, East, South, West]\n" +
+                "facing = 0\n" +
+                "while not can_harvest():\n" +
+                "    right = (facing + 1) % 4\n" +
+                "    if can_move(directions[right]):\n" +
+                "        facing = right\n" +
+                "        move(directions[facing])\n" +
+                "    elif can_move(directions[facing]):\n" +
+                "        move(directions[facing])\n" +
+                "    else:\n" +
+                "        facing = (facing + 3) % 4",
+            objectives = new List<Objective>
+            {
+                new Objective { type = ObjectiveType.MoveCount,
+                    description = "Di chuyển thành công ít nhất 26 bước", targetAmount = 26 },
+                new Objective { type = ObjectiveType.MoveDirections,
+                    description = "Đi qua mê cung bằng đủ 4 hướng", targetAmount = 4 },
+                new Objective { type = ObjectiveType.ScriptFunctionCalls,
+                    description = "Dùng can_move() để kiểm tra tường",
+                    targetFunction = "can_move", targetAmount = 1 },
+                new Objective { type = ObjectiveType.ReachMazeTreasure,
+                    description = "Đưa Drone tới rương bằng thuật toán", targetAmount = 1 },
+            }
+        },
     };
 
     public static LevelDef Get(int id)
         => All.Find(l => l.id == id);
 
     /// <summary>
-    /// True khi đã hoàn thành toàn bộ curriculum (tất cả level, kể cả level
-    /// cuối). Dùng để gate mở khoá Sandbox - Sandbox là phần thưởng sau khi
-    /// xong 7 bài học, không phải chế độ luôn mở như trước.
+    /// True khi đã hoàn thành curriculum gốc. Hai mê cung là thử thách bonus,
+    /// vì vậy người chơi cũ đã xong bảy bài vẫn giữ quyền vào Sandbox.
     /// </summary>
     public static bool IsCurriculumComplete(int highestLevel)
     {
-        int lastLevelId = All[All.Count - 1].id;
-        return highestLevel > lastLevelId;
+        return highestLevel > CoreCurriculumLastLevelId;
     }
 }

@@ -36,7 +36,7 @@ public class UnlockSystem : MonoBehaviour
     // không ảnh hưởng performance).
     private static readonly List<UnlockCostEntry> CostTable = new List<UnlockCostEntry>
     {
-        // Speed (5 levels)
+        // Speed (6 levels; the final Bone tier is intentionally rare)
         new UnlockCostEntry(UnlockType.Speed, 1, new List<ItemStack>{ new ItemStack(ItemType.Hay,    20) }),
         new UnlockCostEntry(UnlockType.Speed, 2, new List<ItemStack>{ new ItemStack(ItemType.Hay,   100) }),
         new UnlockCostEntry(UnlockType.Speed, 3, new List<ItemStack>{ new ItemStack(ItemType.Wood,   50) }),

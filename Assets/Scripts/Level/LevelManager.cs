@@ -12,6 +12,7 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
+[DefaultExecutionOrder(100)]
 public class LevelManager : MonoBehaviour
 {
     public static LevelManager Instance { get; private set; }
@@ -35,9 +36,13 @@ public class LevelManager : MonoBehaviour
     public LevelDef CurrentLevel { get; private set; }
     public bool IsComplete { get; private set; }
     public float TimeRemaining { get; private set; }
+    public int SuccessfulMoveCount => _successfulMoveCount;
+    public int MoveDirectionCount => _moveDirections.Count;
 
     private readonly HashSet<EntityType> _harvestedTypes = new HashSet<EntityType>();
+    private readonly HashSet<Direction> _moveDirections = new HashSet<Direction>();
     private int _totalHarvestCount = 0;
+    private int _successfulMoveCount = 0;
     private bool _timerRunning = false;
     private bool _timeUpFired = false;
 
@@ -78,12 +83,28 @@ public class LevelManager : MonoBehaviour
         _timerRunning = false;
         _timeUpFired = false;
         _harvestedTypes.Clear();
+        _moveDirections.Clear();
         _totalHarvestCount = 0;
+        _successfulMoveCount = 0;
 
         def.objectives.ForEach(o => { o.current = 0; o.completed = false; });
 
-        if (gridManager != null && def.worldSize != gridManager.WorldSize)
-            gridManager.Resize(def.worldSize);
+        if (def.mazeChallenge != null)
+        {
+            MazeManager maze = GameManager.Instance != null
+                ? GameManager.Instance.mazeManager
+                : null;
+            if (maze == null || !maze.StartCampaignChallenge(def.mazeChallenge))
+                Debug.LogError($"[LevelManager] Không thể khởi tạo mê cung cho Level {id}.");
+        }
+        else
+        {
+            // Replaying an earlier lesson may request a smaller board than the
+            // persistent campaign farm. Lessons may expand that farm, but must
+            // never discard tiles the player already earned and populated.
+            if (gridManager != null && def.worldSize > gridManager.WorldSize)
+                gridManager.Resize(def.worldSize);
+        }
 
         if (!string.IsNullOrEmpty(def.defaultCode))
             StartCoroutine(SetCodeNextFrame(def.defaultCode));
@@ -136,7 +157,7 @@ public class LevelManager : MonoBehaviour
     private IEnumerator SetCodeNextFrame(string code)
     {
         yield return null; // đợi GameUI.Start() chạy xong trước
-        var ui = FindObjectOfType<GameUI>();
+        var ui = FindAnyObjectByType<GameUI>();
         if (ui != null && ui.codeInput != null)
             ui.codeInput.text = code;
     }
@@ -417,6 +438,43 @@ public class LevelManager : MonoBehaviour
                     break;
                 case ObjectiveType.PlantTypes:
                     obj.current = _harvestedTypes.Count;
+                    CheckObjective(obj);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Called only after Drone.DoMove has changed tile successfully. A blocked
+    /// wall attempt consumes action time but does not advance these goals.
+    /// </summary>
+    public void NotifyMove(Direction direction, Vector2Int position)
+    {
+        if (IsComplete || CurrentLevel == null) return;
+
+        _successfulMoveCount++;
+        _moveDirections.Add(direction);
+        MazeManager maze = GameManager.Instance != null
+            ? GameManager.Instance.mazeManager
+            : null;
+        bool reachedTreasure = maze != null && maze.IsCampaignChallenge &&
+            maze.GetEntityAt(position) == EntityType.Treasure;
+
+        foreach (Objective obj in CurrentLevel.objectives)
+        {
+            if (obj.completed) continue;
+            switch (obj.type)
+            {
+                case ObjectiveType.MoveCount:
+                    obj.current = _successfulMoveCount;
+                    CheckObjective(obj);
+                    break;
+                case ObjectiveType.MoveDirections:
+                    obj.current = _moveDirections.Count;
+                    CheckObjective(obj);
+                    break;
+                case ObjectiveType.ReachMazeTreasure when reachedTreasure:
+                    obj.current = 1f;
                     CheckObjective(obj);
                     break;
             }

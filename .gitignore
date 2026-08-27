@@ -75,3 +75,9 @@ crashlytics-build.properties
 /[Aa]ssets/[Ss]treamingAssets/aa/*
 
 .claude/
+/output/
+/.codex_tmp/
+/tmp/
+/design/
+/docs/
+/production/

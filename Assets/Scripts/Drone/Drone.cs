@@ -23,6 +23,8 @@ public class Drone : MonoBehaviour
     private InventorySystem _inv;
     private Transform _rotorGroup;   // xoay lien tuc de tao cam giac lo lung
     private int _actionsSincePowerSpend;
+    private Coroutine _failurePulse;
+    private Vector3 _restLocalScale = Vector3.one;
 
     [Header("Speed & Animation")]
     [Tooltip("Thời gian (giây) để thực hiện 1 action")]
@@ -45,6 +47,7 @@ public class Drone : MonoBehaviour
         _grid = grid;
         _inv = GameManager.Instance.inventory;
         DroneId = Mathf.Max(0, droneId);
+        _restLocalScale = transform.localScale;
         Position = Vector2Int.zero;
         SyncVisualPosition();
 
@@ -86,6 +89,7 @@ public class Drone : MonoBehaviour
         {
             // Blocked maze movement still consumes one normal action, but the
             // Drone never wraps through a boundary or hedge.
+            SignalFailure();
             yield return new WaitForSeconds(duration);
             yield break;
         }
@@ -102,6 +106,7 @@ public class Drone : MonoBehaviour
         Vector2Int nextPosition = new Vector2Int(nx, ny);
         if (dinosaur != null && !dinosaur.CanEnterTile(this, Position, nextPosition))
         {
+            SignalFailure();
             yield return new WaitForSeconds(duration);
             yield break;
         }
@@ -109,8 +114,10 @@ public class Drone : MonoBehaviour
         Vector2Int previousPosition = Position;
         Position = nextPosition;
         dinosaur?.CompleteMove(this, previousPosition);
+        LevelManager.Instance?.NotifyMove(dir, Position);
 
         if (wrapped) SoundManager.Instance.PlayEdgeWrap();
+        else SoundManager.Instance.PlayMove();
 
         Vector3 target = GridToWorld(Position);
 
@@ -128,6 +135,19 @@ public class Drone : MonoBehaviour
         MazeManager maze = GameManager.Instance != null ? GameManager.Instance.mazeManager : null;
         if (maze != null && maze.TryHarvest(Position, out List<ItemStack> mazeDrops))
         {
+            if (maze.IsCampaignChallenge)
+            {
+                // Campaign maze completion is driven by reaching the chest
+                // with move(), not by consuming it. Keep the fixed layout in
+                // place so exploratory harvest() calls cannot ruin the lesson.
+                if (maze.GetEntityAt(Position) == EntityType.Treasure)
+                    SoundManager.Instance.PlayClick();
+                else
+                    SignalFailure();
+                yield return new WaitForSeconds(duration);
+                yield break;
+            }
+
             if (mazeDrops != null && mazeDrops.Count > 0)
             {
                 foreach (ItemStack drop in mazeDrops)
@@ -140,6 +160,7 @@ public class Drone : MonoBehaviour
             else
             {
                 Debug.Log("[Maze] Harvested before reaching the treasure; maze cleared without reward.");
+                SignalFailure();
             }
 
             yield return new WaitForSeconds(duration);
@@ -164,6 +185,10 @@ public class Drone : MonoBehaviour
             // Bao LevelManager de tick objective HarvestCount / PlantTypes (neu co)
             LevelManager.Instance?.NotifyHarvest(entityType);
         }
+        else
+        {
+            SignalFailure();
+        }
 
         yield return new WaitForSeconds(duration);
     }
@@ -177,6 +202,7 @@ public class Drone : MonoBehaviour
         {
             // Chưa unlock → không làm gì, chỉ tốn thời gian
             Debug.Log($"[Plant] {entity} chưa được mở khóa! Vào Research để unlock.");
+            SignalFailure();
             yield return new WaitForSeconds(duration);
             yield break;
         }
@@ -193,12 +219,20 @@ public class Drone : MonoBehaviour
                     SoundManager.Instance.PlayPlant();
                 }
                 else
+                {
                     Debug.Log($"[Plant] Không thể trồng {entity} ở ({Position.x},{Position.y}).");
+                    SignalFailure();
+                }
             }
             else
             {
                 Debug.Log($"[Plant] Không đủ nguyên liệu để trồng {entity}.");
+                SignalFailure();
             }
+        }
+        else
+        {
+            SignalFailure();
         }
 
         yield return new WaitForSeconds(duration);
@@ -211,7 +245,14 @@ public class Drone : MonoBehaviour
         float duration = BeginTimedAction();
         GridTile tile = _grid.GetTile(Position);
         if (tile != null && tile.GroundType == GroundType.Grassland)
+        {
             _grid.TillToSoil(Position.x, Position.y);
+            SoundManager.Instance.PlayClick();
+        }
+        else
+        {
+            SignalFailure();
+        }
         yield return new WaitForSeconds(duration);
     }
 
@@ -223,8 +264,10 @@ public class Drone : MonoBehaviour
     {
         float duration = BeginTimedAction();
         UnlockSystem unlocks = GameManager.Instance != null ? GameManager.Instance.unlocks : null;
-        if (unlocks != null && unlocks.IsUnlocked(UnlockType.Cactus))
+        bool swapped = unlocks != null && unlocks.IsUnlocked(UnlockType.Cactus) &&
             _grid.TrySwapPlants(Position, direction);
+        if (swapped) SoundManager.Instance.PlayClick();
+        else SignalFailure();
 
         yield return new WaitForSeconds(duration);
     }
@@ -233,6 +276,7 @@ public class Drone : MonoBehaviour
     public IEnumerator DoUseItem(ItemType item, int n = 1)
     {
         float duration = BeginTimedAction();
+        bool used = false;
         for (int i = 0; i < n; i++)
         {
             GridTile tile = _grid.GetTile(Position);
@@ -243,12 +287,18 @@ public class Drone : MonoBehaviour
                 case ItemType.Water:
                     if (IsResourceUnlocked(UnlockType.Watering) &&
                         _inv.Spend(ItemType.Water, 1))
+                    {
                         tile.AddWater(0.25f);
+                        used = true;
+                    }
                     break;
                 case ItemType.Fertilizer:
                     if (IsResourceUnlocked(UnlockType.Fertilizer) && tile.HasPlant &&
                         _inv.Spend(ItemType.Fertilizer, 1))
+                    {
                         tile.Plant.ApplyFertilizer(2f, tile.WaterLevel);
+                        used = true;
+                    }
                     break;
                 case ItemType.WeirdSubstance:
                     MazeManager maze = GameManager.Instance != null ? GameManager.Instance.mazeManager : null;
@@ -256,12 +306,12 @@ public class Drone : MonoBehaviour
                         maze.TryGetMazeSize(n, out _) &&
                         _inv.Spend(ItemType.WeirdSubstance, n))
                     {
-                        maze.TryCreateMaze(Position, n);
+                        used = maze.TryCreateMaze(Position, n);
                     }
                     else if (maze != null && n > 0 && maze.CanReuseMazeAt(Position, n) &&
                         _inv.Spend(ItemType.WeirdSubstance, n))
                     {
-                        maze.TryReuseMaze(Position, n);
+                        used = maze.TryReuseMaze(Position, n);
                     }
                     // WeirdSubstance's second argument is the requested maze
                     // side-length budget, not repeated one-unit applications.
@@ -269,6 +319,8 @@ public class Drone : MonoBehaviour
                     break;
             }
         }
+        if (used) SoundManager.Instance.PlayClick();
+        else SignalFailure();
         yield return new WaitForSeconds(duration);
     }
 
@@ -277,6 +329,7 @@ public class Drone : MonoBehaviour
     {
         float duration = BeginTimedAction();
         GameManager.Instance.ClearFarm();
+        SoundManager.Instance.PlayClick();
         yield return new WaitForSeconds(duration);
     }
 
@@ -285,12 +338,21 @@ public class Drone : MonoBehaviour
     {
         float duration = BeginTimedAction();
         DinosaurManager dinosaur = GameManager.Instance != null ? GameManager.Instance.dinosaurManager : null;
-        if (dinosaur != null && dinosaur.TryChangeHat(this, hat, out List<ItemStack> drops) &&
-            drops != null && drops.Count > 0)
+        List<ItemStack> drops = null;
+        bool changed = dinosaur != null && dinosaur.TryChangeHat(this, hat, out drops);
+        if (changed && drops != null && drops.Count > 0)
         {
             foreach (ItemStack drop in drops) _inv.Add(drop.item, drop.amount);
             GameManager.Instance.RecordHarvest(EntityType.Apple, drops);
             SoundManager.Instance.PlayHarvest();
+        }
+        else if (changed)
+        {
+            SoundManager.Instance.PlayClick();
+        }
+        else
+        {
+            SignalFailure();
         }
         yield return new WaitForSeconds(duration);
     }
@@ -440,8 +502,10 @@ public class Drone : MonoBehaviour
 
     public void ApplySpeedUpgrade(int level)
     {
-        // Mỗi level giảm 20% actionDuration (min 0.02s)
-        actionDuration = Mathf.Max(0.02f, 0.2f * Mathf.Pow(0.8f, level - 1));
+        // Level zero is the 0.2s baseline. Every purchased tier then reduces
+        // that baseline by 20%, so level one has an observable effect.
+        int safeLevel = Mathf.Max(0, level);
+        actionDuration = Mathf.Max(0.02f, 0.2f * Mathf.Pow(0.8f, safeLevel));
         Debug.Log($"[Speed] Level {level} → actionDuration = {actionDuration:F3}s");
     }
 
@@ -460,6 +524,35 @@ public class Drone : MonoBehaviour
             case Direction.West: return new Vector2Int(-1, 0);
             default: return Vector2Int.zero;
         }
+    }
+
+    private void SignalFailure()
+    {
+        SoundManager.Instance.PlayError();
+        if (!Application.isPlaying) return;
+
+        if (_failurePulse != null)
+        {
+            StopCoroutine(_failurePulse);
+            transform.localScale = _restLocalScale;
+        }
+        _failurePulse = StartCoroutine(PulseFailure());
+    }
+
+    private IEnumerator PulseFailure()
+    {
+        const float duration = 0.16f;
+        float elapsed = 0f;
+        while (elapsed < duration)
+        {
+            float phase = elapsed / duration;
+            float pulse = 1f - Mathf.Sin(phase * Mathf.PI) * 0.12f;
+            transform.localScale = _restLocalScale * pulse;
+            elapsed += Time.unscaledDeltaTime;
+            yield return null;
+        }
+        transform.localScale = _restLocalScale;
+        _failurePulse = null;
     }
 
     private static Vector3 GridToWorld(Vector2Int p) => new Vector3(p.x, 1.1f, p.y);

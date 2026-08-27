@@ -18,6 +18,7 @@ public class ScriptingEngine : MonoBehaviour
     private Coroutine _runCoroutine;
     private ScriptInterpreter _interp;
     private DroneManager _droneManager;
+    private int _lastExecutionLine = -1;
 
     // ── Events ───────────────────────────────────────────────────
     // FIX: dùng "event" thay vì field Action thường - tránh code bên ngoài
@@ -40,6 +41,8 @@ public class ScriptingEngine : MonoBehaviour
     public void Run(string code)
     {
         if (IsRunning) Stop();
+
+        _lastExecutionLine = -1;
 
         if (drone == null)
         {
@@ -102,7 +105,10 @@ public class ScriptingEngine : MonoBehaviour
         OnCodeRun?.Invoke(code);
 
         // ── 3. Execute ────────────────────────────────────────
-        _interp = new ScriptInterpreter(drone, msg => OnPrint?.Invoke(msg));
+        _interp = new ScriptInterpreter(
+            drone,
+            msg => OnPrint?.Invoke(msg),
+            ReportExecutingLine);
         IEnumerator exec = _interp.Execute(ast);
 
         while (true)
@@ -125,8 +131,6 @@ public class ScriptingEngine : MonoBehaviour
                 break;
             }
             if (!moved) break;
-            if (_interp != null && _interp.CurrentLine > 0)
-                OnLineExecuting?.Invoke(_interp.CurrentLine);
             yield return exec.Current;
         }
 
@@ -146,6 +150,13 @@ public class ScriptingEngine : MonoBehaviour
         }
 
         IsRunning = false;
+    }
+
+    private void ReportExecutingLine(int lineNumber)
+    {
+        if (lineNumber <= 0 || lineNumber == _lastExecutionLine) return;
+        _lastExecutionLine = lineNumber;
+        OnLineExecuting?.Invoke(lineNumber);
     }
 
     private void ReportError(string msg)

@@ -1,0 +1,85 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8ea465f958cd4ce6b24659189ccb9938, type: 3}
+  m_Name: PlantVisualCatalog
+  m_EditorClassIdentifier: Assembly-CSharp::PlantVisualCatalog
+  entries:
+  - entityType: 1
+    prefab: {fileID: 2963698578267624456, guid: 4fb057858159b9f4d824261bde4a27c6, type: 3}
+    instanceWidth: 1.55
+    instanceHeight: 0.72
+    instanceCount: 1
+    scatterRadius: 0
+    rotationEuler: {x: 0, y: 0, z: 0}
+    groundSinkRatio: 0
+    useGridLayout: 0
+    randomizeYaw: 1
+  - entityType: 2
+    prefab: {fileID: 1786465665724135798, guid: 482be7cc29e5c0245990d1db645e8fc0, type: 3}
+    instanceWidth: 1.48
+    instanceHeight: 0.86
+    instanceCount: 1
+    scatterRadius: 0
+    rotationEuler: {x: 0, y: 0, z: 0}
+    groundSinkRatio: 0
+    useGridLayout: 0
+    randomizeYaw: 1
+  - entityType: 3
+    prefab: {fileID: 1089605053381043145, guid: ffc89cc037b4aa249830e10209110dec, type: 3}
+    instanceWidth: 1.9
+    instanceHeight: 2.05
+    instanceCount: 1
+    scatterRadius: 0
+    rotationEuler: {x: 0, y: 0, z: 0}
+    groundSinkRatio: 0
+    useGridLayout: 0
+    randomizeYaw: 1
+  - entityType: 4
+    prefab: {fileID: 906645458776670554, guid: 7161248547e3e8341af41714e69778f9, type: 3}
+    instanceWidth: 0.58
+    instanceHeight: 0.86
+    instanceCount: 4
+    scatterRadius: 0.22
+    rotationEuler: {x: 0, y: 0, z: 90}
+    groundSinkRatio: 0.31
+    useGridLayout: 1
+    randomizeYaw: 0
+  - entityType: 5
+    prefab: {fileID: 8191342938949084117, guid: bce69e10993be9648aca6605d4144514, type: 3}
+    instanceWidth: 1.55
+    instanceHeight: 0.78
+    instanceCount: 1
+    scatterRadius: 0
+    rotationEuler: {x: 0, y: 0, z: 0}
+    groundSinkRatio: 0
+    useGridLayout: 0
+    randomizeYaw: 1
+  - entityType: 6
+    prefab: {fileID: 6106120426804668234, guid: 7181345f06c801943802fab4247aa6a3, type: 3}
+    instanceWidth: 1.34
+    instanceHeight: 1.58
+    instanceCount: 1
+    scatterRadius: 0
+    rotationEuler: {x: 0, y: 0, z: 0}
+    groundSinkRatio: 0
+    useGridLayout: 0
+    randomizeYaw: 0
+  - entityType: 7
+    prefab: {fileID: 5069329550124021095, guid: e06ea1eb60ad9934683be9ef52be65b2, type: 3}
+    instanceWidth: 1.46
+    instanceHeight: 1.62
+    instanceCount: 1
+    scatterRadius: 0
+    rotationEuler: {x: 0, y: 0, z: 0}
+    groundSinkRatio: 0
+    useGridLayout: 0
+    randomizeYaw: 1

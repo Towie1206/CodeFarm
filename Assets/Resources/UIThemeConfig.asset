@@ -14,3 +14,36 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::UIThemeConfig
   font: {fileID: 11400000, guid: d918a9ccb66d6494cb70afe427551055, type: 2}
   fontMaterial: {fileID: 0}
+  regularFontSource: {fileID: 12800000, guid: e25a962b95466e342a51ae687088847a, type: 3}
+  semiboldFontSource: {fileID: 12800000, guid: 2cb1d4a55c4303c4a938909ae51ff5c7, type: 3}
+  regularFont: {fileID: 11400000, guid: fa0a70d9dd534da4cbac339d33e5bae5, type: 2}
+  semiboldFont: {fileID: 11400000, guid: f19be4bba768e9842a9b4a35b3afa798, type: 2}
+  displaySize: 28
+  headingSize: 18
+  bodySize: 13
+  captionSize: 10.5
+  codeSize: 13
+  canvas: {r: 0.05490196, g: 0.05882353, b: 0.08627451, a: 1}
+  panel: {r: 0.08235294, g: 0.09411765, b: 0.13725491, a: 0.9647059}
+  surface: {r: 0.10980392, g: 0.12941177, b: 0.1882353, a: 1}
+  editor: {r: 0.047058824, g: 0.0627451, b: 0.09411765, a: 1}
+  border: {r: 0.16862746, g: 0.20392157, b: 0.2784314, a: 1}
+  textPrimary: {r: 0.9490196, g: 0.94509804, b: 0.9254902, a: 1}
+  textSecondary: {r: 0.54509807, g: 0.5764706, b: 0.6509804, a: 1}
+  droneCyan: {r: 0.24705882, g: 0.79607844, b: 0.8784314, a: 1}
+  success: {r: 0.37254903, g: 0.8784314, b: 0.41960785, a: 1}
+  mysteryAmber: {r: 0.8784314, g: 0.65882355, b: 0.23529412, a: 1}
+  danger: {r: 0.9411765, g: 0.35686275, b: 0.38039216, a: 1}
+  codeWindowBody: {r: 0.18431373, g: 0.18431373, b: 0.18431373, a: 1}
+  codeWindowHeader: {r: 0.3372549, g: 0.3372549, b: 0.3372549, a: 1}
+  codeWindowControl: {r: 0.39215687, g: 0.46666667, b: 0.06666667, a: 1}
+  codeWindowCode: {r: 0.9647059, g: 0.92156863, b: 0.6431373, a: 1}
+  codeWindowTitle: {r: 0.972549, g: 0.96862745, b: 0.9098039, a: 1}
+  codeWindowMuted: {r: 0.7254902, g: 0.72156864, b: 0.6431373, a: 1}
+  codeWindowBorder: {r: 0.16078432, g: 0.1764706, b: 0.18039216, a: 1}
+  codeWindowStop: {r: 0.49411765, g: 0.30588236, b: 0.17254902, a: 1}
+  spaceXs: 4
+  spaceSm: 8
+  spaceMd: 16
+  spaceLg: 24
+  controlHeight: 40

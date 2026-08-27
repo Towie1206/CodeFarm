@@ -37,6 +37,7 @@ public class SoundManager : MonoBehaviour
                 var go = new GameObject("SoundManager");
                 _instance = go.AddComponent<SoundManager>();
             }
+            _instance.EnsureAudioSource();
             return _instance;
         }
     }
@@ -59,16 +60,7 @@ public class SoundManager : MonoBehaviour
         if (Application.isPlaying)
             DontDestroyOnLoad(gameObject);
 
-        // FIX: trước đây volume chỉ chỉnh được qua Inspector - nhưng
-        // SoundManager tự bootstrap bằng code (không có GameObject nào đặt
-        // sẵn trong Editor), nên KHÔNG CÓ Inspector nào để chỉnh cả. Giờ
-        // nạp lại giá trị đã lưu (nếu người chơi từng chỉnh qua slider
-        // trong Pause menu), giữ nguyên default 0.45f nếu chưa từng lưu.
-        volume = PlayerPrefs.GetFloat("CF_Volume", volume);
-
-        _source = gameObject.AddComponent<AudioSource>();
-        _source.playOnAwake = false;
-        _source.spatialBlend = 0f;   // âm thanh 2D, không phụ thuộc vị trí camera
+        EnsureAudioSource();
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -107,8 +99,23 @@ public class SoundManager : MonoBehaviour
     private void Play(string key, float freq, float duration,
         bool harsh = false, bool chime = false, bool descend = false, bool ascend = false, float volumeScale = 1f)
     {
+        EnsureAudioSource();
         var clip = GetClip(key, freq, duration, harsh, chime, descend, ascend);
         if (clip != null) _source.PlayOneShot(clip, volume * volumeScale);
+    }
+
+    private void EnsureAudioSource()
+    {
+        if (_source != null) return;
+
+        // AddComponent does not consistently invoke Awake during editor-only
+        // smoke tests. Lazy initialization keeps those tests and unusual scene
+        // bootstrap orders safe without changing normal runtime behavior.
+        volume = PlayerPrefs.GetFloat("CF_Volume", volume);
+        _source = GetComponent<AudioSource>();
+        if (_source == null) _source = gameObject.AddComponent<AudioSource>();
+        _source.playOnAwake = false;
+        _source.spatialBlend = 0f;
     }
 
     private AudioClip GetClip(string key, float freq, float duration, bool harsh, bool chime, bool descend, bool ascend = false)

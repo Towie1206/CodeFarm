@@ -12,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
+[DefaultExecutionOrder(-50)]
 public class SaveSystem : MonoBehaviour
 {
     // FIX: Sandbox mode dung save slot RIENG, tach biet hoan toan voi
@@ -20,6 +21,9 @@ public class SaveSystem : MonoBehaviour
     // level. SaveKey tu dong doi theo ten scene dang active.
     private const string SAVE_KEY_MAIN = "CodeFarm_Save_v1";
     private const string SAVE_KEY_SANDBOX = "CodeFarm_Save_Sandbox_v1";
+    private const string INVALID_BACKUP_SUFFIX = "_InvalidBackup";
+    private const int CURRENT_SAVE_VERSION = 9;
+    private const int MAX_SUPPORTED_WORLD_SIZE = 32;
     // Sandbox giờ là phần thưởng sau khi xong curriculum (xem
     // LevelData.IsCurriculumComplete) - lần đầu vào Sandbox, kế thừa toàn bộ
     // tiến trình từ save chính, sau đó 2 bên phát triển độc lập (không đồng
@@ -31,6 +35,12 @@ public class SaveSystem : MonoBehaviour
         UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "Sandbox"
             ? SAVE_KEY_SANDBOX
             : SAVE_KEY_MAIN;
+    private static bool PersistenceEnabled => ShouldPersistInScene(
+        UnityEngine.SceneManagement.SceneManager.GetActiveScene().name);
+    private static bool CampaignMazeLessonActive =>
+        LevelManager.Instance != null &&
+        LevelManager.Instance.CurrentLevel != null &&
+        LevelManager.Instance.CurrentLevel.mazeChallenge != null;
     private const float AUTO_SAVE_INTERVAL = 60f;   // giây
 
     // Events để UI subscribe ("Saved!" "Loaded!")
@@ -40,8 +50,10 @@ public class SaveSystem : MonoBehaviour
     // ─────────────────────────────────────────────────────────────
     private void Start()
     {
-        // Auto-save mỗi 60 giây
-        InvokeRepeating(nameof(AutoSave), AUTO_SAVE_INTERVAL, AUTO_SAVE_INTERVAL);
+        // Tutorial is a repeatable, disposable lesson board. It must never
+        // load or overwrite the persistent campaign farm.
+        if (PersistenceEnabled)
+            InvokeRepeating(nameof(AutoSave), AUTO_SAVE_INTERVAL, AUTO_SAVE_INTERVAL);
     }
 
     private void OnApplicationQuit() => Save();
@@ -50,10 +62,24 @@ public class SaveSystem : MonoBehaviour
     // ─────────────────────────────────────────────────────────────
     #region Public API
 
-    public bool HasSave() => PlayerPrefs.HasKey(SAVE_KEY);
+    public bool HasSave() => PersistenceEnabled && PlayerPrefs.HasKey(SAVE_KEY);
 
     public void Save()
     {
+        if (!PersistenceEnabled)
+        {
+            Debug.Log("[Save] Tutorial uses a fresh, non-persistent farm.");
+            return;
+        }
+        if (CampaignMazeLessonActive)
+        {
+            // The fixed challenge temporarily replaces the in-memory board.
+            // Never let autosave, quit, or a menu action overwrite the farm
+            // that was loaded before entering the lesson.
+            Debug.Log("[Save] Campaign maze is disposable; persistent farm was left unchanged.");
+            return;
+        }
+
         try
         {
             var data = CollectSaveData();
@@ -73,6 +99,12 @@ public class SaveSystem : MonoBehaviour
 
     public void Load()
     {
+        if (!PersistenceEnabled)
+        {
+            Debug.Log("[Save] Tutorial is isolated from campaign persistence.");
+            return;
+        }
+
         if (SAVE_KEY == SAVE_KEY_SANDBOX)
             SeedSandboxFromMainIfNeeded();
 
@@ -82,14 +114,17 @@ public class SaveSystem : MonoBehaviour
             return;
         }
 
+        string json = PlayerPrefs.GetString(SAVE_KEY, "");
+        if (string.IsNullOrWhiteSpace(json)) return;
+
+        if (!TryDeserializeAndValidate(json, out GameSaveData data, out string reason))
+        {
+            QuarantineInvalidSave(json, reason);
+            return;
+        }
+
         try
         {
-            string json = PlayerPrefs.GetString(SAVE_KEY, "");
-            if (string.IsNullOrEmpty(json)) return;
-
-            var data = JsonUtility.FromJson<GameSaveData>(json);
-            if (data == null) return;
-
             ApplySaveData(data);
 
             string msg = $"[Save] Loaded save from {data.savedAt}";
@@ -98,12 +133,14 @@ public class SaveSystem : MonoBehaviour
         }
         catch (Exception e)
         {
+            QuarantineInvalidSave(json, "apply failed: " + e.Message);
             Debug.LogError("[Save] Load failed: " + e.Message);
         }
     }
 
     public void DeleteSave()
     {
+        if (!PersistenceEnabled) return;
         PlayerPrefs.DeleteKey(SAVE_KEY);
         PlayerPrefs.Save();
         Debug.Log("[Save] Save deleted.");
@@ -125,8 +162,7 @@ public class SaveSystem : MonoBehaviour
             string mainJson = PlayerPrefs.GetString(SAVE_KEY_MAIN, "");
             if (!string.IsNullOrEmpty(mainJson))
             {
-                GameSaveData seed = JsonUtility.FromJson<GameSaveData>(mainJson);
-                if (seed != null)
+                if (TryDeserializeAndValidate(mainJson, out GameSaveData seed, out string reason))
                 {
                     // Sandbox is a new automation challenge, not a copied
                     // campaign board. Keep acquired resources/research, but
@@ -147,7 +183,7 @@ public class SaveSystem : MonoBehaviour
                 }
                 else
                 {
-                    Debug.LogWarning("[Save] Main save could not seed Sandbox; starting a fresh Sandbox farm.");
+                    Debug.LogWarning("[Save] Main save could not seed Sandbox; starting a fresh Sandbox farm. " + reason);
                 }
             }
         }
@@ -171,6 +207,147 @@ public class SaveSystem : MonoBehaviour
         return SANDBOX_INITIAL_WORLD_SIZE + Mathf.Max(0, expandLevel);
     }
 
+    private static bool ShouldPersistInScene(string sceneName)
+        => !string.Equals(sceneName, "Tutorial", StringComparison.Ordinal);
+
+    private static bool TryDeserializeAndValidate(
+        string json, out GameSaveData data, out string reason)
+    {
+        data = null;
+        reason = null;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            reason = "save payload is empty";
+            return false;
+        }
+
+        try
+        {
+            data = JsonUtility.FromJson<GameSaveData>(json);
+        }
+        catch (Exception exception)
+        {
+            reason = "JSON parse failed: " + exception.Message;
+            return false;
+        }
+
+        if (data == null)
+        {
+            reason = "JSON produced no save data";
+            return false;
+        }
+
+        if (data.version < 0 || data.version > CURRENT_SAVE_VERSION)
+        {
+            reason = $"unsupported save version {data.version} (current {CURRENT_SAVE_VERSION})";
+            return false;
+        }
+        if (data.worldSize < 1 || data.worldSize > MAX_SUPPORTED_WORLD_SIZE)
+        {
+            reason = $"invalid world size {data.worldSize}";
+            return false;
+        }
+        if (!ValidateParallelLists(data.invKeys, data.invVals, "inventory", out reason) ||
+            !ValidateParallelLists(data.unlockKeys, data.unlockVals, "research", out reason))
+            return false;
+
+        data.tiles = data.tiles ?? new List<TileSave>();
+        for (int i = 0; i < data.invKeys.Count; i++)
+        {
+            if (!Enum.IsDefined(typeof(ItemType), data.invKeys[i]) ||
+                !IsFinite(data.invVals[i]) || data.invVals[i] < 0f)
+            {
+                reason = $"invalid inventory entry at index {i}";
+                return false;
+            }
+        }
+        for (int i = 0; i < data.unlockKeys.Count; i++)
+        {
+            if (!Enum.IsDefined(typeof(UnlockType), data.unlockKeys[i]) || data.unlockVals[i] < 0)
+            {
+                reason = $"invalid research entry at index {i}";
+                return false;
+            }
+        }
+        for (int i = 0; i < data.tiles.Count; i++)
+        {
+            TileSave tile = data.tiles[i];
+            if (tile == null || tile.x < 0 || tile.x >= data.worldSize ||
+                tile.y < 0 || tile.y >= data.worldSize ||
+                !Enum.IsDefined(typeof(GroundType), tile.groundType) ||
+                (tile.entityType != -1 && !Enum.IsDefined(typeof(EntityType), tile.entityType)) ||
+                !IsFinite(tile.elapsed) || tile.elapsed < 0f ||
+                !IsFinite(tile.waterLevel) || tile.waterLevel < 0f)
+            {
+                reason = $"invalid tile entry at index {i}";
+                return false;
+            }
+        }
+
+        if (data.drones != null && data.drones.Count > 0)
+        {
+            foreach (DroneStateSave drone in data.drones)
+            {
+                if (drone == null || drone.x < 0 || drone.x >= data.worldSize ||
+                    drone.y < 0 || drone.y >= data.worldSize)
+                {
+                    reason = "invalid drone position";
+                    return false;
+                }
+            }
+        }
+        else if (data.droneX < 0 || data.droneX >= data.worldSize ||
+                 data.droneY < 0 || data.droneY >= data.worldSize)
+        {
+            reason = "invalid legacy drone position";
+            return false;
+        }
+
+        if (data.farmStats != null)
+        {
+            data.farmStats.harvestedCropTypes =
+                data.farmStats.harvestedCropTypes ?? new List<int>();
+            if (!IsFinite(data.farmStats.totalResources) ||
+                !IsFinite(data.farmStats.lastRunResources) ||
+                !IsFinite(data.farmStats.lastRunDuration) ||
+                !IsFinite(data.farmStats.bestRunRate))
+            {
+                reason = "invalid farm statistics";
+                return false;
+            }
+        }
+        if (data.dinosaur != null)
+            data.dinosaur.tail = data.dinosaur.tail ?? new List<DinosaurTailSave>();
+
+        return true;
+    }
+
+    private static bool ValidateParallelLists<T>(
+        List<int> keys, List<T> values, string label, out string reason)
+    {
+        if (keys == null || values == null || keys.Count != values.Count)
+        {
+            reason = label + " keys/values are missing or mismatched";
+            return false;
+        }
+        reason = null;
+        return true;
+    }
+
+    private static bool IsFinite(float value)
+        => !float.IsNaN(value) && !float.IsInfinity(value);
+
+    private void QuarantineInvalidSave(string json, string reason)
+    {
+        string key = SAVE_KEY;
+        PlayerPrefs.SetString(key + INVALID_BACKUP_SUFFIX, json);
+        PlayerPrefs.DeleteKey(key);
+        PlayerPrefs.Save();
+        string message = "[Save] Invalid save was backed up and ignored: " + reason;
+        Debug.LogError(message);
+        OnLoaded?.Invoke(message);
+    }
+
     #endregion
 
     // ─────────────────────────────────────────────────────────────
@@ -186,7 +363,7 @@ public class SaveSystem : MonoBehaviour
 
         var data = new GameSaveData
         {
-            version = 9,
+            version = CURRENT_SAVE_VERSION,
             savedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             worldSize = gr.WorldSize,
             droneX = dr.Position.x,

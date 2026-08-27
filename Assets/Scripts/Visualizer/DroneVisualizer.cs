@@ -87,7 +87,11 @@ public static class DroneVisualizer
         }
 
         var col = go.GetComponent<Collider>();
-        if (col != null) Object.Destroy(col);
+        if (col != null)
+        {
+            if (Application.isPlaying) Object.Destroy(col);
+            else Object.DestroyImmediate(col);
+        }
 
         return go;
     }

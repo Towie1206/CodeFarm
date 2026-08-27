@@ -24,6 +24,10 @@ public class MazeManager : MonoBehaviour
     private int _treasureGold;
     private int _treasureRelocations;
     private GameObject _visualRoot;
+    private bool _isCampaignChallenge;
+    private int[] _campaignWallTemplate;
+    private Vector2Int _campaignEntry;
+    private Vector2Int _campaignTreasure;
 
     public bool IsActive => _walls != null && _walls.Length == _size * _size;
     public int Size => _size;
@@ -32,12 +36,70 @@ public class MazeManager : MonoBehaviour
     public Vector2Int Treasure => _treasure;
     public int TreasureGold => _treasureGold;
     public int TreasureRelocations => _treasureRelocations;
+    public bool IsCampaignChallenge => IsActive && _isCampaignChallenge;
 
     public event Action OnMazeChanged;
 
     public void Initialize(GridManager grid)
     {
         _grid = grid;
+    }
+
+    /// <summary>
+    /// Starts a deterministic lesson maze without Research, a Bush, or
+    /// WeirdSubstance. The challenge owns a disposable board for this scene;
+    /// SaveSystem deliberately refuses to overwrite the persistent farm while
+    /// one of these lessons is selected.
+    /// </summary>
+    public bool StartCampaignChallenge(MazeChallengeDef challenge)
+    {
+        if (!ValidateCampaignChallenge(challenge, out string reason))
+        {
+            Debug.LogError("[Maze] Invalid campaign challenge: " + reason);
+            return false;
+        }
+
+        ClearMaze(notify: false);
+        if (_grid.WorldSize != challenge.size)
+            _grid.Initialize(challenge.size);
+        else
+            _grid.Clear();
+
+        _size = challenge.size;
+        _origin = Vector2Int.zero;
+        _entry = challenge.entry;
+        _treasure = challenge.treasure;
+        _walls = (int[])challenge.wallMasks.Clone();
+        _treasureGold = 0;
+        _treasureRelocations = 0;
+        _nextTreasure = new Vector2Int(-1, -1);
+        _isCampaignChallenge = true;
+        _campaignWallTemplate = (int[])challenge.wallMasks.Clone();
+        _campaignEntry = challenge.entry;
+        _campaignTreasure = challenge.treasure;
+
+        GameManager game = GameManager.Instance;
+        if (game != null && game.droneManager != null && game.droneManager.DroneCount > 0)
+            game.droneManager.MoveAllTo(_entry);
+        else
+            game?.drone?.RestorePosition(_entry);
+
+        RebuildVisuals();
+        OnMazeChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Restarts the current lesson maze after clear() without touching persistent data.</summary>
+    public bool ResetCampaignChallenge()
+    {
+        if (!_isCampaignChallenge || _campaignWallTemplate == null) return false;
+        return StartCampaignChallenge(new MazeChallengeDef
+        {
+            size = _size,
+            entry = _campaignEntry,
+            treasure = _campaignTreasure,
+            wallMasks = (int[])_campaignWallTemplate.Clone(),
+        });
     }
 
     /// <summary>Only a harvest-ready Bush can be transformed into a maze entrance.</summary>
@@ -162,7 +224,7 @@ public class MazeManager : MonoBehaviour
     /// </summary>
     public bool TryReuseMaze(Vector2Int position, int substanceAmount)
     {
-        if (!CanReuseMazeAt(position, substanceAmount)) return false;
+        if (_isCampaignChallenge || !CanReuseMazeAt(position, substanceAmount)) return false;
 
         _treasure = _nextTreasure;
         _treasureRelocations++;
@@ -185,6 +247,12 @@ public class MazeManager : MonoBehaviour
         drops = null;
         if (!IsActive) return false;
 
+        // Reaching the chest is the lesson objective and is recorded directly
+        // after a successful move. harvest() must never destroy a fixed lesson
+        // maze, especially when called on the wrong tile while experimenting.
+        if (_isCampaignChallenge)
+            return true;
+
         bool foundTreasure = position == _treasure;
         int reward = _treasureGold;
         ClearMaze();
@@ -196,7 +264,7 @@ public class MazeManager : MonoBehaviour
 
     public MazeSave CaptureSave()
     {
-        if (!IsActive) return null;
+        if (!IsActive || _isCampaignChallenge) return null;
         return new MazeSave
         {
             active = true,
@@ -257,7 +325,7 @@ public class MazeManager : MonoBehaviour
 
     private void ClearMaze(bool notify)
     {
-        if (_visualRoot != null) Destroy(_visualRoot);
+        DestroyRuntimeObject(_visualRoot);
         _visualRoot = null;
         _walls = null;
         _size = 0;
@@ -265,8 +333,109 @@ public class MazeManager : MonoBehaviour
         _nextTreasure = new Vector2Int(-1, -1);
         _treasureGold = 0;
         _treasureRelocations = 0;
+        _isCampaignChallenge = false;
+        _campaignWallTemplate = null;
+        _campaignEntry = Vector2Int.zero;
+        _campaignTreasure = Vector2Int.zero;
         if (notify) OnMazeChanged?.Invoke();
     }
+
+    private bool ValidateCampaignChallenge(MazeChallengeDef challenge, out string reason)
+    {
+        reason = null;
+        if (_grid == null)
+        {
+            reason = "MazeManager has not been initialized with a GridManager.";
+            return false;
+        }
+        if (challenge == null || challenge.size < 2 || challenge.size > 32)
+        {
+            reason = "size must be between 2 and 32.";
+            return false;
+        }
+        int cellCount = challenge.size * challenge.size;
+        if (challenge.wallMasks == null || challenge.wallMasks.Length != cellCount)
+        {
+            reason = $"wallMasks must contain exactly {cellCount} cells.";
+            return false;
+        }
+        if (!IsLocalCell(challenge.entry, challenge.size) ||
+            !IsLocalCell(challenge.treasure, challenge.size) ||
+            challenge.entry == challenge.treasure)
+        {
+            reason = "entry and treasure must be distinct cells inside the maze.";
+            return false;
+        }
+
+        for (int y = 0; y < challenge.size; y++)
+        {
+            for (int x = 0; x < challenge.size; x++)
+            {
+                int index = y * challenge.size + x;
+                int walls = challenge.wallMasks[index];
+                if ((walls & ~15) != 0)
+                {
+                    reason = $"cell ({x},{y}) contains unknown wall bits.";
+                    return false;
+                }
+                if ((y == challenge.size - 1 && (walls & NorthWall) == 0) ||
+                    (x == challenge.size - 1 && (walls & EastWall) == 0) ||
+                    (y == 0 && (walls & SouthWall) == 0) ||
+                    (x == 0 && (walls & WestWall) == 0))
+                {
+                    reason = $"cell ({x},{y}) opens outside the maze boundary.";
+                    return false;
+                }
+                if (y + 1 < challenge.size)
+                {
+                    bool northOpen = (walls & NorthWall) == 0;
+                    bool southOpen = (challenge.wallMasks[index + challenge.size] & SouthWall) == 0;
+                    if (northOpen != southOpen)
+                    {
+                        reason = $"north/south walls disagree at ({x},{y}).";
+                        return false;
+                    }
+                }
+                if (x + 1 < challenge.size)
+                {
+                    bool eastOpen = (walls & EastWall) == 0;
+                    bool westOpen = (challenge.wallMasks[index + 1] & WestWall) == 0;
+                    if (eastOpen != westOpen)
+                    {
+                        reason = $"east/west walls disagree at ({x},{y}).";
+                        return false;
+                    }
+                }
+            }
+        }
+
+        var visited = new HashSet<Vector2Int>();
+        var pending = new Queue<Vector2Int>();
+        pending.Enqueue(challenge.entry);
+        visited.Add(challenge.entry);
+        Direction[] directions = { Direction.North, Direction.East, Direction.South, Direction.West };
+        while (pending.Count > 0)
+        {
+            Vector2Int current = pending.Dequeue();
+            int walls = challenge.wallMasks[current.y * challenge.size + current.x];
+            foreach (Direction direction in directions)
+            {
+                if ((walls & DirectionWall(direction)) != 0) continue;
+                Vector2Int next = current + DirectionOffset(direction);
+                if (IsLocalCell(next, challenge.size) && visited.Add(next))
+                    pending.Enqueue(next);
+            }
+        }
+        if (visited.Count != cellCount)
+        {
+            reason = $"only {visited.Count}/{cellCount} cells are reachable from the entry.";
+            return false;
+        }
+        return true;
+    }
+
+    private static bool IsLocalCell(Vector2Int position, int size)
+        => position.x >= 0 && position.x < size && position.y >= 0 && position.y < size;
 
     private void CarvePerfectMaze(Vector2Int start)
     {
@@ -345,7 +514,7 @@ public class MazeManager : MonoBehaviour
     private void RebuildVisuals()
     {
         if (!IsActive) return;
-        if (_visualRoot != null) Destroy(_visualRoot);
+        DestroyRuntimeObject(_visualRoot);
 
         _visualRoot = new GameObject("MazeVisuals");
         _visualRoot.transform.SetParent(transform, false);
@@ -397,7 +566,14 @@ public class MazeManager : MonoBehaviour
     private static void RemoveCollider(GameObject target)
     {
         Collider collider = target.GetComponent<Collider>();
-        if (collider != null) Destroy(collider);
+        DestroyRuntimeObject(collider);
+    }
+
+    private static void DestroyRuntimeObject(UnityEngine.Object target)
+    {
+        if (target == null) return;
+        if (Application.isPlaying) Destroy(target);
+        else DestroyImmediate(target);
     }
 
     private int Index(Vector2Int position)

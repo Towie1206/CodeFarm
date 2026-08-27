@@ -14,39 +14,6 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 
-/// <summary>
-/// Holds the state of a collapsible panel so other runtime UI can close it
-/// without leaving the tab label out of sync.
-/// </summary>
-public sealed class CollapsiblePanelToggle : MonoBehaviour
-{
-    private GameObject _targetPanel;
-    private TMP_Text _labelText;
-    private string _label;
-    private System.Action<bool> _onVisibilityChanged;
-
-    public bool IsExpanded { get; private set; }
-
-    public void Configure(GameObject targetPanel, TMP_Text labelText, string label,
-        System.Action<bool> onVisibilityChanged)
-    {
-        _targetPanel = targetPanel;
-        _labelText = labelText;
-        _label = label;
-        _onVisibilityChanged = onVisibilityChanged;
-    }
-
-    public void Toggle() => SetExpanded(!IsExpanded);
-
-    public void SetExpanded(bool expanded)
-    {
-        IsExpanded = expanded;
-        if (_targetPanel != null) _targetPanel.SetActive(expanded);
-        if (_labelText != null) _labelText.text = CollapsibleUI.BuildLabel(_label, expanded);
-        _onVisibilityChanged?.Invoke(expanded);
-    }
-}
-
 public static class CollapsibleUI
 {
     /// <summary>
@@ -105,7 +72,6 @@ public static class CollapsibleUI
 
         CollapsiblePanelToggle toggle = tabGO.AddComponent<CollapsiblePanelToggle>();
         toggle.Configure(targetPanel, txt, label, onVisibilityChanged);
-        btn.onClick.AddListener(toggle.Toggle);
         toggle.SetExpanded(startExpanded);
 
         return btn;

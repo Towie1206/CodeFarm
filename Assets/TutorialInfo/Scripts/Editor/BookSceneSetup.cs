@@ -16,8 +16,6 @@ public static class CodeFarmBookSceneSetup
     private const string FontPath = "Assets/Font/JetBrainsMono-Bold SDF.asset";
 
     private static readonly Color Ink = new(0.20f, 0.13f, 0.09f, 1f);
-    private static readonly Color Cream = new(1f, 0.94f, 0.76f, 1f);
-    private static readonly Color ButtonBrown = new(0.25f, 0.13f, 0.07f, 0.92f);
 
     [MenuItem("Tools/CodeFarm/Setup Book Scene")]
     public static void Run()
@@ -210,20 +208,14 @@ public static class CodeFarmBookSceneSetup
         rect.sizeDelta = size;
 
         Image image = rect.gameObject.AddComponent<Image>();
-        image.color = ButtonBrown;
+        image.color = Color.clear;
 
         Button button = rect.gameObject.AddComponent<Button>();
         button.targetGraphic = image;
         button.navigation = new Navigation { mode = Navigation.Mode.None };
-
-        ColorBlock colors = button.colors;
-        colors.normalColor = Color.white;
-        colors.highlightedColor = new Color(1f, 0.86f, 0.55f, 1f);
-        colors.pressedColor = new Color(0.82f, 0.67f, 0.38f, 1f);
-        colors.selectedColor = colors.highlightedColor;
-        colors.disabledColor = new Color(0.45f, 0.45f, 0.45f, 0.55f);
-        colors.fadeDuration = 0.08f;
-        button.colors = colors;
+        // These are deliberately invisible page-turn hit areas. ColorTint
+        // would overwrite Image alpha on OnEnable and make them opaque again.
+        button.transition = Selectable.Transition.None;
 
         RectTransform labelRect = CreateRect("Label", rect);
         Stretch(labelRect);
@@ -233,9 +225,9 @@ public static class CodeFarmBookSceneSetup
         TextMeshProUGUI buttonText = labelRect.gameObject.AddComponent<TextMeshProUGUI>();
         buttonText.font = font;
         buttonText.fontSize = 21f;
-        buttonText.color = Cream;
+        buttonText.color = Color.clear;
         buttonText.alignment = TextAlignmentOptions.Center;
-        buttonText.text = label;
+        buttonText.text = string.Empty;
         buttonText.raycastTarget = false;
 
         return button;
