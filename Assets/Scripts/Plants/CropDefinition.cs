@@ -84,7 +84,9 @@ public static class CropCatalog
             {
                 Type = EntityType.Sunflower, DisplayName = "Sunflower", MaxGrowTime = 5f,
                 RequiredGround = GroundType.Soil,
-                Cost = new List<ItemStack> { new ItemStack(ItemType.Carrot, 2) },
+                // Một Carrot/seed giúp cột Carrot trong bài Sunflower tự nuôi
+                // được cột hoa, kể cả save cũ đã tiêu hết 40 Carrot vào Research.
+                Cost = new List<ItemStack> { new ItemStack(ItemType.Carrot, 1) },
             }
         },
         {

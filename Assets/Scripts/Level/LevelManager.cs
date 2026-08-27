@@ -41,6 +41,7 @@ public class LevelManager : MonoBehaviour
 
     private readonly HashSet<EntityType> _harvestedTypes = new HashSet<EntityType>();
     private readonly HashSet<Direction> _moveDirections = new HashSet<Direction>();
+    private readonly Dictionary<ItemType, float> _lastItemAmounts = new Dictionary<ItemType, float>();
     private int _totalHarvestCount = 0;
     private int _successfulMoveCount = 0;
     private bool _timerRunning = false;
@@ -84,6 +85,7 @@ public class LevelManager : MonoBehaviour
         _timeUpFired = false;
         _harvestedTypes.Clear();
         _moveDirections.Clear();
+        _lastItemAmounts.Clear();
         _totalHarvestCount = 0;
         _successfulMoveCount = 0;
 
@@ -124,7 +126,9 @@ public class LevelManager : MonoBehaviour
             {
                 if (obj.type == ObjectiveType.Collect)
                 {
-                    obj.current = inventory.Get(obj.targetItem);
+                    float currentAmount = inventory.Get(obj.targetItem);
+                    _lastItemAmounts[obj.targetItem] = currentAmount;
+                    obj.current = currentAmount;
                     CheckObjective(obj);
                 }
             }
@@ -214,15 +218,25 @@ public class LevelManager : MonoBehaviour
     {
         if (IsComplete || CurrentLevel == null) return;
 
+        float previousAmount = _lastItemAmounts.TryGetValue(item, out float previous)
+            ? previous
+            : newAmount;
+
         foreach (var obj in CurrentLevel.objectives)
         {
             if (obj.completed) continue;
             if (obj.type == ObjectiveType.Collect && obj.targetItem == item)
             {
-                obj.current = newAmount;
+                obj.current = obj.countPositiveGains
+                    ? obj.current + Mathf.Max(0f, newAmount - previousAmount)
+                    : newAmount;
                 CheckObjective(obj);
             }
         }
+
+        // Spending must update the baseline too, otherwise the next Add()
+        // would count the same balance twice.
+        _lastItemAmounts[item] = newAmount;
     }
 
     private void OnScriptFinished()

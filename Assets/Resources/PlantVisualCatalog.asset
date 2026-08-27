@@ -69,7 +69,7 @@ MonoBehaviour:
     instanceHeight: 1.58
     instanceCount: 1
     scatterRadius: 0
-    rotationEuler: {x: 0, y: 0, z: 0}
+    rotationEuler: {x: 0, y: 180, z: 0}
     groundSinkRatio: 0
     useGridLayout: 0
     randomizeYaw: 0

@@ -121,9 +121,10 @@ public class UnlockSystem : MonoBehaviour
         new UnlockCostEntry(UnlockType.Carrots, 2, new List<ItemStack>{ new ItemStack(ItemType.Carrot, 50) }),
 
         // Sunflowers
-        // Curriculum: Bài 3 kết thúc ở mốc 40 Carrot, đủ để người học mở
-        // Sunflowers và đi thẳng sang Bài 4 mà không phải farm ngoài bài.
-        new UnlockCostEntry(UnlockType.Sunflowers, 1, new List<ItemStack>{ new ItemStack(ItemType.Carrot, 40) }),
+        // Curriculum: Bài 4 kết thúc ở mốc 40 Carrot. Research dùng một nửa
+        // và chừa 20 Carrot làm seed reserve để người chơi có thể lập field
+        // Sunflower ngay, thay vì tiêu sạch seed rồi kẹt trong vòng lặp farm lại.
+        new UnlockCostEntry(UnlockType.Sunflowers, 1, new List<ItemStack>{ new ItemStack(ItemType.Carrot, 20) }),
 
         // Pumpkins
         // Bài 5 cần mở Pumpkin trước, sau đó tự tạo Pumpkin trong farm để

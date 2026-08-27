@@ -38,6 +38,7 @@ public static class CodeFarmEditorSmokeTests
         RunCameraHealth();
         RunCactusSorting();
         RunSunflowerField();
+        RunSunflowerLessonEconomy();
         RunLearningObjectives();
         RunResearchObjectives();
         RunAdvancedCurriculumFarm();
@@ -1143,6 +1144,49 @@ public static class CodeFarmEditorSmokeTests
                 "The field lockout must deny exactly the next maximum-Sunflower reward.");
 
             Debug.Log("[SunflowerFieldSmokeTest] Passed.");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(root);
+        }
+    }
+
+    public static void RunSunflowerLessonEconomy()
+    {
+        GameObject root = new GameObject("SunflowerLessonEconomySmokeTestRoot");
+        try
+        {
+            InventorySystem inventory = root.AddComponent<InventorySystem>();
+            UnlockSystem unlocks = root.AddComponent<UnlockSystem>();
+            LevelManager level = root.AddComponent<LevelManager>();
+            inventory.Initialize();
+            unlocks.Initialize();
+            level.inventory = inventory;
+
+            List<ItemStack> researchCost = unlocks.GetCost(UnlockType.Sunflowers, 1);
+            Require(researchCost != null && researchCost.Count == 1 &&
+                    researchCost[0].item == ItemType.Carrot &&
+                    Mathf.Approximately(researchCost[0].amount, 20f),
+                "Sunflower Research must leave 20 of Lesson 4's 40 Carrots as a seed reserve.");
+            List<ItemStack> seedCost = CropCatalog.Get(EntityType.Sunflower).Cost;
+            Require(seedCost != null && seedCost.Count == 1 &&
+                    seedCost[0].item == ItemType.Carrot &&
+                    Mathf.Approximately(seedCost[0].amount, 1f),
+                "A save that already spent its Carrots must be able to sustain Sunflowers from one Carrot column.");
+
+            level.LoadLevel(4);
+            Objective powerGoal = level.CurrentLevel.objectives.Find(objective =>
+                objective.type == ObjectiveType.Collect && objective.targetItem == ItemType.Power);
+            Require(powerGoal != null && powerGoal.countPositiveGains,
+                "Lesson 5 Power objective must count earned Power, not its auto-spent balance.");
+
+            inventory.Add(ItemType.Power, 5f);
+            inventory.Spend(ItemType.Power, 5f);
+            inventory.Add(ItemType.Power, 7f);
+            Require(powerGoal.completed && Mathf.Approximately(powerGoal.current, 12f),
+                "Lesson 5 must complete after earning 12 Power even when boost actions spend it.");
+
+            Debug.Log("[SunflowerLessonEconomySmokeTest] Passed.");
         }
         finally
         {
@@ -2502,6 +2546,12 @@ public static class CodeFarmEditorSmokeTests
                             uprightStem.GetComponent<Renderer>().sharedMaterial.name
                                 .Contains("Pumpkin_UprightGreenStem"),
                         "Pumpkin must expose a visible green stem pointing straight upward.");
+                }
+                if (crop == EntityType.Sunflower)
+                {
+                    Require(Mathf.Abs(Mathf.DeltaAngle(catalogEntry.rotationEuler.y, 180f)) < 0.1f &&
+                            !catalogEntry.randomizeYaw,
+                        "Sunflower heads must keep the authored 180-degree camera-facing yaw.");
                 }
                 if (crop == EntityType.Cactus)
                 {

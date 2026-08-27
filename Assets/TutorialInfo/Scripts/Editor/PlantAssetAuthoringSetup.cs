@@ -106,7 +106,10 @@ public static class PlantAssetAuthoringSetup
             Entry(EntityType.Carrot, generatedPrefabs, 0.58f, 0.86f, 4, 0.22f,
                 new Vector3(0f, 0f, 90f), 0.31f, useGridLayout: true),
             Entry(EntityType.Pumpkin, generatedPrefabs, 1.55f, 0.78f),
-            Entry(EntityType.Sunflower, generatedPrefabs, 1.34f, 1.58f),
+            // FBX mặc định quay mặt hoa ra xa camera gameplay. Cố định yaw
+            // thay vì random để mọi bông cùng hướng phần đầu hoa về camera.
+            Entry(EntityType.Sunflower, generatedPrefabs, 1.34f, 1.58f,
+                rotation: new Vector3(0f, 180f, 0f)),
             Entry(EntityType.Cactus, generatedPrefabs, 1.46f, 1.62f),
         };
         EditorUtility.SetDirty(catalog);

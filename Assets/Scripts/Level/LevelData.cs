@@ -31,6 +31,10 @@ public class Objective
     public UnlockType targetUnlock;
     public string targetFunction;
     public float targetAmount;
+    // Một số tài nguyên (đặc biệt là Power) được gameplay tự động tiêu trong
+    // lúc script đang chạy. Với các objective này, đếm tổng lượng kiếm được
+    // thay vì số dư hiện tại để người chơi không bị mắc trong vòng lặp vô hạn.
+    public bool countPositiveGains;
 
     [System.NonSerialized] public float current;
     [System.NonSerialized] public bool completed;
@@ -265,7 +269,7 @@ public static class LevelData
                 "Carrot.Harvest() → Carrot...\n\n" +
                 "Trong C#: PlantBase.Harvest() là abstract method,\n" +
                 "mỗi subclass override theo cách riêng.",
-            hint        = "Dùng 40 Carrot của Bài trước để mở Sunflowers. Một farm_tile() sẽ xử lý Bush, Grass, Carrot và Sunflower theo từng cột.",
+            hint        = "Dùng 20 trong 40 Carrot của Bài trước để mở Sunflowers; 20 Carrot còn lại đủ trồng một field 10 hoa. Một farm_tile() sẽ xử lý Bush, Grass, Carrot và Sunflower theo từng cột.",
             storyLog    = "LOG: kỹ sư cũ thử cho Drone xử lý nhiều loại cây cùng lúc — đúng lúc sự cố xảy ra.",
             worldSize   = 4,
             timeLimit   = 0f,
@@ -281,7 +285,7 @@ public static class LevelData
                 "    elif x == 2:\n" +
                 "        if num_items(Items.Hay) >= 1 and num_items(Items.Wood) >= 1:\n" +
                 "            plant(Entities.Carrot)\n" +
-                "    elif num_items(Items.Carrot) >= 2 and num_unlocked(Unlocks.Sunflowers) > 0:\n" +
+                "    elif num_items(Items.Carrot) >= 1 and num_unlocked(Unlocks.Sunflowers) > 0:\n" +
                 "        plant(Entities.Sunflower)\n\n" +
                 "def farm_tile():\n" +
                 "    if get_ground_type() == Grounds.Grassland:\n" +
@@ -301,8 +305,8 @@ public static class LevelData
                     targetUnlock = UnlockType.Sunflowers, targetAmount = 1 },
                 new Objective { type = ObjectiveType.PlantTypes, description = "Harvest 4 loại cây trong cùng farm",
                     targetAmount = 4 },
-                new Objective { type = ObjectiveType.Collect, description = "Gom 12 Power từ Sunflower",
-                    targetItem = ItemType.Power, targetAmount = 12 },
+                new Objective { type = ObjectiveType.Collect, description = "Thu tổng cộng 12 Power từ Sunflower",
+                    targetItem = ItemType.Power, targetAmount = 12, countPositiveGains = true },
             }
         },
 
@@ -345,7 +349,7 @@ public static class LevelData
                 "            plant(Entities.Grass)\n" +
                 "        elif x == 2 and num_items(Items.Hay) >= 1 and num_items(Items.Wood) >= 1:\n" +
                 "            plant(Entities.Carrot)\n" +
-                "        elif x == 3 and num_items(Items.Carrot) >= 2:\n" +
+                "        elif x == 3 and num_items(Items.Carrot) >= 1:\n" +
                 "            plant(Entities.Sunflower)\n\n" +
                 "def farm_cactus():\n" +
                 "    e = get_entity_type()\n" +
